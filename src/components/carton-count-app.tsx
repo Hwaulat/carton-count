@@ -1,20 +1,17 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   ArrowDownRight,
   ArrowRight,
+  ArrowUpRight,
   Boxes,
   CalendarDays,
   Camera,
   CameraOff,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleUserRound,
   Clock3,
@@ -22,7 +19,6 @@ import {
   EyeOff,
   History,
   LogOut,
-  Play,
   Radio,
   RotateCcw,
   ScanLine,
@@ -45,6 +41,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   createScanSession,
   createScanTransaction,
   DEMO_CREDENTIALS,
@@ -64,12 +67,11 @@ type Operator = { nik: string; name: string };
 type CameraState = "idle" | "requesting" | "live" | "unavailable" | "denied" | "off";
 type LastReadEvent = { tagId: string; kind: "unique" | "duplicate" } | null;
 type Confirmation =
-  | { kind: "save" }
-  | { kind: "cancel" }
-  | { kind: "navigate"; tab: Tab }
-  | { kind: "logout" };
+  { kind: "save" } | { kind: "cancel" } | { kind: "navigate"; tab: Tab } | { kind: "logout" };
 
 const AUTH_STORAGE_KEY = "carton-count.session.v1";
+const SCAN_AREAS = ["Area A", "Area B", "Area C"] as const;
+const SCAN_CONVEYORS = ["Conveyor 1", "Conveyor 2", "Conveyor 3"] as const;
 const SIMULATOR_READS = [
   "TAG001",
   "TAG002",
@@ -87,6 +89,43 @@ const SIMULATOR_READS = [
   "TAG010",
   "TAG008",
 ];
+
+const DEMO_PRODUCT_DETAILS = [
+  {
+    product: "Air Mineral 600 ml",
+    cartonSize: "40 × 30 × 25 cm",
+    quantity: "1 carton",
+  },
+  {
+    product: "Ground Coffee 200 g",
+    cartonSize: "38 × 28 × 22 cm",
+    quantity: "1 carton",
+  },
+  {
+    product: "Cooking Oil 1 L",
+    cartonSize: "42 × 32 × 28 cm",
+    quantity: "1 carton",
+  },
+  {
+    product: "UHT Milk 1 L",
+    cartonSize: "36 × 26 × 24 cm",
+    quantity: "1 carton",
+  },
+  {
+    product: "Facial Tissue 250 Sheets",
+    cartonSize: "48 × 34 × 30 cm",
+    quantity: "1 carton",
+  },
+] as const;
+
+function getDemoProductDetails(tagId: string) {
+  const tagNumber = Number(tagId.match(/\d+$/)?.[0]);
+  const catalogIndex = Number.isFinite(tagNumber)
+    ? (Math.max(1, tagNumber) - 1) % DEMO_PRODUCT_DETAILS.length
+    : 0;
+
+  return DEMO_PRODUCT_DETAILS[catalogIndex] ?? DEMO_PRODUCT_DETAILS[0];
+}
 
 function makeLocalId(prefix: string): string {
   return `${prefix}-${globalThis.crypto.randomUUID()}`;
@@ -131,8 +170,17 @@ function AppWordmark() {
       </div>
       <div className="brand-lockup">
         <span className="brand-name">Carton Count</span>
-        <span className="brand-subtitle">RFID OPERATIONS</span>
+        <span className="brand-subtitle">RFID operations</span>
       </div>
+    </div>
+  );
+}
+
+function CartonArtwork() {
+  return (
+    <div className="carton-artwork" aria-hidden="true">
+      <div className="artwork-rings" />
+      <img src="/carton-hero-v2.png" alt="" width={1535} height={1024} />
     </div>
   );
 }
@@ -161,98 +209,138 @@ function LoginScreen({ onLogin }: { onLogin: (nik: string, password: string) => 
     <div className="login-screen">
       <header className="login-header">
         <AppWordmark />
-        <span className="mode-pill"><span className="mode-dot" />DEMO BUILD</span>
+        <span className="mode-pill">
+          <span className="mode-dot" /> Demo mode
+        </span>
       </header>
 
-      <main className="login-main">
-        <div className="login-emblem" aria-hidden="true">
-          <ShieldCheck className="h-8 w-8" strokeWidth={1.8} />
-        </div>
-        <p className="eyebrow">OPERATOR ACCESS</p>
-        <h1>Welcome back</h1>
-        <p className="login-intro">Sign in with your operator account.</p>
-
-        <form className="login-form" onSubmit={submitLogin}>
-          <div className="field-block">
-            <label htmlFor="operator-nik">NIK</label>
-            <Input
-              id="operator-nik"
-              type="text"
-              inputMode="numeric"
-              autoComplete="username"
-              placeholder="Enter NIK"
-              value={nik}
-              onChange={(event) => setNik(event.target.value)}
-              className="form-input"
-            />
+      <main className="login-layout">
+        <section className="login-hero">
+          <CartonArtwork />
+          <div className="login-hero-copy">
+            <span className="hero-kicker">
+              <Radio size={16} /> RFID carton scanner
+            </span>
+            <h2>
+              Scan cartons.
+              <br />
+              <em>Count tags.</em>
+            </h2>
+            <p>Capture RFID tags and review your scan history.</p>
           </div>
-          <div className="field-block">
-            <label htmlFor="operator-password">Password</label>
-            <div className="password-field">
+        </section>
+        <section className="login-main" aria-labelledby="login-title">
+          <h1 id="login-title">Welcome back</h1>
+          <p className="login-intro">Sign in with your operator account.</p>
+
+          <form className="login-form" onSubmit={submitLogin}>
+            <div className="field-block">
+              <label htmlFor="operator-nik">NIK</label>
               <Input
-                id="operator-password"
-                type={showPassword ? "text" : "password"}
-                autoComplete="current-password"
-                placeholder="Enter password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="form-input password-input"
+                id="operator-nik"
+                type="text"
+                inputMode="numeric"
+                autoComplete="username"
+                placeholder="Enter NIK"
+                value={nik}
+                onChange={(event) => setNik(event.target.value)}
+                className="form-input"
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="password-toggle"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowPassword((visible) => !visible)}
-              >
-                {showPassword ? <EyeOff /> : <Eye />}
-              </Button>
             </div>
-          </div>
+            <div className="field-block">
+              <label htmlFor="operator-password">Password</label>
+              <div className="password-field">
+                <Input
+                  id="operator-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  placeholder="Enter password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="form-input password-input"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="password-toggle"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  {showPassword ? <EyeOff /> : <Eye />}
+                </Button>
+              </div>
+            </div>
 
-          {error ? (
-            <p className="form-error" role="alert">
-              <AlertCircle className="h-4 w-4" />
-              {error}
-            </p>
-          ) : null}
+            {error ? (
+              <p className="form-error" role="alert">
+                <AlertCircle className="h-4 w-4" />
+                {error}
+              </p>
+            ) : null}
 
-          <Button type="submit" size="lg" className="primary-action">
-            Sign in <ArrowRight className="h-4 w-4" />
-          </Button>
-        </form>
+            <Button type="submit" size="lg" className="primary-action">
+              Sign in <ArrowRight className="h-4 w-4" />
+            </Button>
+          </form>
 
-        <div className="demo-access">
-          <div className="demo-access-heading">
-            <span className="demo-access-icon"><CircleUserRound className="h-4 w-4" /></span>
-            <span>DEMO ACCOUNT</span>
+          <div className="demo-access">
+            <div className="demo-access-heading">
+              <span className="demo-access-icon">
+                <CircleUserRound className="h-4 w-4" />
+              </span>
+              <span>Demo account</span>
+            </div>
+            <div className="demo-access-values">
+              <span>
+                NIK <code>{DEMO_CREDENTIALS.nik}</code>
+              </span>
+              <span>
+                Password <code>{DEMO_CREDENTIALS.password}</code>
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="fill-demo-button"
+              onClick={() => {
+                setNik(DEMO_CREDENTIALS.nik);
+                setPassword(DEMO_CREDENTIALS.password);
+                setError("");
+              }}
+            >
+              Use demo account
+            </Button>
           </div>
-          <div className="demo-access-values">
-            <span>NIK <code>{DEMO_CREDENTIALS.nik}</code></span>
-            <span>Password <code>{DEMO_CREDENTIALS.password}</code></span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            className="fill-demo-button"
-            onClick={() => {
-              setNik(DEMO_CREDENTIALS.nik);
-              setPassword(DEMO_CREDENTIALS.password);
-              setError("");
-            }}
-          >
-            Use demo account
-          </Button>
-        </div>
+        </section>
       </main>
 
-      <footer className="login-footer">LOCAL DEMO · NOT FOR PRODUCTION</footer>
+      <footer className="login-footer">
+        <ShieldCheck size={15} /> Demo session and scans are stored on this device.
+      </footer>
     </div>
   );
 }
 
-function TagRows({ tags }: { tags: ScanSession["tags"] }) {
+const CARTONS_PER_PAGE = 10;
+
+function TagRows({
+  tags,
+  className = "tag-list",
+  label = "Scanned cartons",
+}: {
+  tags: ScanSession["tags"];
+  className?: string;
+  label?: string;
+}) {
+  const [page, setPage] = useState(0);
+  const pageCount = Math.ceil(tags.length / CARTONS_PER_PAGE);
+  const visibleTags = tags.slice(page * CARTONS_PER_PAGE, (page + 1) * CARTONS_PER_PAGE);
+
+  useEffect(() => {
+    if (page >= pageCount && page !== 0) setPage(Math.max(0, pageCount - 1));
+  }, [page, pageCount]);
+
   if (tags.length === 0) {
     return (
       <div className="tag-empty">
@@ -263,16 +351,67 @@ function TagRows({ tags }: { tags: ScanSession["tags"] }) {
   }
 
   return (
-    <div className="tag-list">
-      {tags.map((tag, index) => (
-        <div className="tag-row" key={`${tag.tagId}-${tag.firstSeenAt}`}>
-          <span className="tag-index">{String(index + 1).padStart(2, "0")}</span>
-          <span className="tag-id">{tag.tagId}</span>
-          <span className="tag-time">{formatTime(tag.firstSeenAt)}</span>
-          <Check className="tag-check h-4 w-4" aria-label="Unique tag" />
-        </div>
-      ))}
-    </div>
+    <>
+      <div className={className} role="list" aria-label={label}>
+        {visibleTags.map((tag, index) => (
+          <details className="carton-card" role="listitem" key={`${tag.tagId}-${tag.firstSeenAt}`}>
+            <summary className="carton-card-summary">
+              <span className="tag-index">
+                {String(page * CARTONS_PER_PAGE + index + 1).padStart(2, "0")}
+              </span>
+              <span className="tag-product-heading">
+                <strong className="tag-id">{tag.tagId}</strong>
+                <span aria-hidden="true">—</span>
+                <span className="tag-product-name">{getDemoProductDetails(tag.tagId).product}</span>
+              </span>
+              <ChevronDown className="carton-card-chevron" aria-hidden="true" />
+            </summary>
+            <div className="carton-card-details">
+              <TagProductDetails tagId={tag.tagId} />
+              <span className="tag-time">Scanned {formatDateTime(tag.firstSeenAt)}</span>
+            </div>
+          </details>
+        ))}
+      </div>
+      {pageCount > 1 ? (
+        <nav className="carton-pagination" aria-label={`${label} pages`}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Previous page"
+            onClick={() => setPage((current) => Math.max(0, current - 1))}
+            disabled={page === 0}
+          >
+            <ChevronLeft /> Previous
+          </Button>
+          <span aria-live="polite">
+            Page {page + 1} of {pageCount}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Next page"
+            onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
+            disabled={page >= pageCount - 1}
+          >
+            Next <ChevronRight />
+          </Button>
+        </nav>
+      ) : null}
+    </>
+  );
+}
+
+function TagProductDetails({ tagId }: { tagId: string }) {
+  const details = getDemoProductDetails(tagId);
+
+  return (
+    <span className="tag-product-details">
+      <span>Carton size</span>
+      <strong>{details.cartonSize}</strong>
+      <span>Quantity</span>
+      <strong>{details.quantity}</strong>
+    </span>
   );
 }
 
@@ -280,21 +419,25 @@ function CameraScannerViewport({
   isScanning,
   isReviewing,
   lastReadEvent,
+  cameraEnabled,
+  onToggleCamera,
 }: {
   isScanning: boolean;
   isReviewing: boolean;
   lastReadEvent: LastReadEvent;
+  cameraEnabled: boolean;
+  onToggleCamera: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [cameraEnabled, setCameraEnabled] = useState(true);
   const [cameraState, setCameraState] = useState<CameraState>("idle");
   const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
+    const video = videoRef.current;
     if (!isScanning) {
       setCameraState(cameraEnabled ? "idle" : "off");
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
+      if (video) {
+        video.srcObject = null;
       }
       return undefined;
     }
@@ -325,9 +468,9 @@ function CameraScannerViewport({
           return;
         }
         activeStream = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
+        if (video) {
+          video.srcObject = stream;
+          void video.play().catch(() => {});
         }
         setCameraState("live");
       })
@@ -346,8 +489,8 @@ function CameraScannerViewport({
       if (activeStream) {
         activeStream.getTracks().forEach((track) => track.stop());
       }
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
+      if (video) {
+        video.srcObject = null;
       }
     };
   }, [isScanning, cameraEnabled, retryToken]);
@@ -417,9 +560,13 @@ function CameraScannerViewport({
             type="button"
             className="camera-hud-button"
             aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
-            onClick={() => setCameraEnabled((enabled) => !enabled)}
+            onClick={onToggleCamera}
           >
-            {cameraEnabled ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+            {cameraEnabled ? (
+              <Camera className="h-3.5 w-3.5" />
+            ) : (
+              <CameraOff className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
       </div>
@@ -473,162 +620,227 @@ function ScanScreen({
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
   const recent = transactions.slice(0, 3);
+  const [cameraEnabled, setCameraEnabled] = useState(true);
   const isScanning = session?.status === "scanning";
   const isReviewing = session?.status === "review";
+  const toggleCamera = () => setCameraEnabled((enabled) => !enabled);
 
   return (
-    <div className="screen-content">
+    <div className="screen-content scan-screen">
       <div className="screen-heading">
         <div>
-          <p className="eyebrow">COLLECTION</p>
           <h1>{latestTransaction && !session ? "Scan complete" : "Carton scan"}</h1>
+          <p>Capture, review, and save unique RFID tags.</p>
         </div>
-        <span className="mode-pill"><span className="mode-dot" />DEMO · SIMULATED</span>
+        <span className="mode-pill">
+          <span className="mode-dot" /> Demo mode
+        </span>
       </div>
 
-      {latestTransaction && !session ? (
-        <section className="success-panel" aria-live="polite">
-          <div className="success-icon"><CheckCircle2 className="h-7 w-7" /></div>
-          <p className="eyebrow">TRANSACTION SAVED</p>
-          <h2>{latestTransaction.totalUniqueTags} unique tags</h2>
-          <p className="success-transaction-id">{latestTransaction.transactionId}</p>
-          <p className="success-date">{formatDateTime(latestTransaction.savedAt)}</p>
-          <div className="success-actions">
-            <Button className="primary-action" onClick={onStart}>
-              <ScanLine className="h-4 w-4" /> New scan
-            </Button>
-            <Button
-              variant="outline"
-              className="secondary-action"
-              onClick={() => onOpenTransaction(latestTransaction)}
-            >
-              View detail <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </section>
-      ) : (
-        <>
-          <section className={`scanner-panel${isScanning ? " is-scanning" : ""}`}>
-            <div className="scanner-panel-top">
-              <div className="reader-status">
-                <span className={`reader-light${isScanning ? " is-live" : ""}`} />
-                <span>{isScanning ? "SCANNING" : isReviewing ? "SCAN STOPPED" : "SIMULATOR READY"}</span>
+      <div className="scan-workspace">
+        <div className="scan-workbench">
+          {latestTransaction && !session ? (
+            <section className="success-panel" aria-live="polite">
+              <div className="success-icon">
+                <CheckCircle2 className="h-7 w-7" />
               </div>
-              <div className="scanner-source"><Camera className="h-3.5 w-3.5" /> CAMERA SIM</div>
-            </div>
-
-            <div className="scanner-camera-layout">
-              <CameraScannerViewport
-                isScanning={isScanning}
-                isReviewing={isReviewing}
-                lastReadEvent={lastReadEvent}
-              />
-              <div className="scanner-counter-strip" aria-live="polite">
-                <div className="counter-block-inline">
-                  <span className="counter-value">{session?.tags.length ?? 0}</span>
-                  <span className="counter-label">UNIQUE TAGS</span>
-                </div>
-                <span className="counter-mode-note">Simulated RFID stream</span>
-              </div>
-            </div>
-
-            <div className="scanner-panel-meta">
-              {session ? (
-                <>
-                  <span><Clock3 className="h-3.5 w-3.5" /> Started {formatTime(session.startedAt)}</span>
-                  <span className="session-short-id">{session.sessionId.slice(-8)}</span>
-                </>
-              ) : (
-                <span><Radio className="h-3.5 w-3.5" /> Reader not connected</span>
-              )}
-            </div>
-          </section>
-
-          {session ? (
-            <section className="session-metrics" aria-label="Scan session totals">
-              <div><strong>{session.readCount}</strong><span>Read events</span></div>
-              <div><strong>{session.duplicateCount}</strong><span>Duplicates</span></div>
-              <div><strong>{session.invalidCount}</strong><span>Invalid</span></div>
-            </section>
-          ) : null}
-
-          <div className="scan-action-row">
-            {isScanning ? (
-              <Button variant="destructive" size="lg" className="primary-action" onClick={onStop}>
-                <Square className="h-4 w-4" fill="currentColor" /> Stop scan
-              </Button>
-            ) : isReviewing ? (
-              <>
-                <Button variant="outline" className="secondary-action" onClick={onCancel}>
-                  <X className="h-4 w-4" /> Cancel
-                </Button>
-                <Button variant="outline" className="secondary-action" onClick={onResume}>
-                  <RotateCcw className="h-4 w-4" /> Resume
+              <p className="eyebrow">TRANSACTION SAVED</p>
+              <h2>
+                {latestTransaction.totalUniqueTags} carton
+                {latestTransaction.totalUniqueTags === 1 ? "" : "s"} scanned
+              </h2>
+              <p className="success-transaction-id">{latestTransaction.transactionId}</p>
+              {latestTransaction.area && latestTransaction.conveyor ? (
+                <p className="success-location">
+                  {latestTransaction.area} · {latestTransaction.conveyor}
+                </p>
+              ) : null}
+              {latestTransaction.area && latestTransaction.conveyor ? (
+                <p className="success-location">
+                  {latestTransaction.area} · {latestTransaction.conveyor}
+                </p>
+              ) : null}
+              <p className="success-date">{formatDateTime(latestTransaction.savedAt)}</p>
+              <div className="success-actions">
+                <Button className="primary-action" onClick={onStart}>
+                  <ScanLine className="h-4 w-4" /> New scan
                 </Button>
                 <Button
-                  size="lg"
-                  className="primary-action save-action"
-                  onClick={onSave}
-                  disabled={session.tags.length === 0}
+                  variant="outline"
+                  className="secondary-action"
+                  onClick={() => onOpenTransaction(latestTransaction)}
                 >
-                  <Check className="h-4 w-4" /> Save
+                  View detail <ChevronRight className="h-4 w-4" />
                 </Button>
-              </>
-            ) : (
-              <Button size="lg" className="primary-action" onClick={onStart}>
-                <Play className="h-4 w-4" fill="currentColor" /> Start scan
-              </Button>
-            )}
-          </div>
-
-          <div className="scan-caveat">
-            <AlertCircle className="h-4 w-4" />
-            <p>Simulated reads only. Unique tags are not a verified carton count.</p>
-          </div>
-
-          {session ? (
-            <section className="list-section scan-results-section">
-              <div className="section-heading compact-heading">
-                <div>
-                  <h2>Read results</h2>
-                  <span>{session.tags.length} unique</span>
-                </div>
-                <span className="live-count"><span className="live-count-dot" />{isScanning ? "LIVE" : "REVIEW"}</span>
               </div>
-              <TagRows tags={session.tags} />
             </section>
-          ) : null}
-        </>
-      )}
+          ) : session ? (
+            <>
+              <section className={`scanner-panel${isScanning ? " is-scanning" : ""}`}>
+                <div className="scanner-panel-top">
+                  <div className="reader-status">
+                    <span className={`reader-light${isScanning ? " is-live" : ""}`} />
+                    <span>{isScanning ? "Scanning" : "Scan stopped"}</span>
+                  </div>
+                  <div className="scanner-source">
+                    <Radio size={15} /> {session.area} · {session.conveyor}
+                  </div>
+                </div>
 
-      <section className="list-section recent-section">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">ON THIS DEVICE</p>
-            <h2>Recent transactions</h2>
-          </div>
-          <Button variant="ghost" className="see-all-button" onClick={onOpenHistory}>
-            See all <ArrowRight className="h-4 w-4" />
-          </Button>
+                <div className="scanner-camera-layout">
+                  <CameraScannerViewport
+                    isScanning={isScanning}
+                    isReviewing={isReviewing}
+                    lastReadEvent={lastReadEvent}
+                    cameraEnabled={cameraEnabled}
+                    onToggleCamera={toggleCamera}
+                  />
+                  <div className="scanner-counter-strip" aria-live="polite">
+                    <div className="counter-block-inline">
+                      <span className="counter-value">{session.tags.length}</span>
+                      <span className="counter-label">Cartons scanned</span>
+                    </div>
+                    <span className="counter-mode-note">
+                      <Clock3 size={15} /> Started {formatTime(session.startedAt)}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <section className="session-metrics" aria-label="Scan session totals">
+                <div>
+                  <strong>{session.readCount}</strong>
+                  <span>Read events</span>
+                </div>
+                <div>
+                  <strong>{session.duplicateCount}</strong>
+                  <span>Duplicates</span>
+                </div>
+                <div>
+                  <strong>{session.invalidCount}</strong>
+                  <span>Invalid</span>
+                </div>
+              </section>
+
+              <div className="scan-action-row">
+                {isScanning ? (
+                  <Button
+                    variant="destructive"
+                    size="lg"
+                    className="primary-action"
+                    onClick={onStop}
+                  >
+                    <Square className="h-4 w-4" fill="currentColor" /> Stop scan
+                  </Button>
+                ) : (
+                  <>
+                    <Button variant="outline" className="secondary-action" onClick={onCancel}>
+                      <X className="h-4 w-4" /> Cancel
+                    </Button>
+                    <Button variant="outline" className="secondary-action" onClick={onResume}>
+                      <RotateCcw className="h-4 w-4" /> Resume
+                    </Button>
+                    <Button
+                      size="lg"
+                      className="primary-action save-action"
+                      onClick={onSave}
+                      disabled={session.tags.length === 0}
+                    >
+                      <Check className="h-4 w-4" /> Save
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              <div className="scan-caveat">
+                <AlertCircle className="h-4 w-4" />
+                <p>RFID reads are simulated. Each unique tag represents one scanned carton.</p>
+              </div>
+
+              <section className="list-section scan-results-section">
+                <div className="section-heading compact-heading">
+                  <div>
+                    <h2>Scanned cartons</h2>
+                    <span>{session.tags.length} unique</span>
+                  </div>
+                  <span className="live-count">
+                    <span className="live-count-dot" />
+                    {isScanning ? "LIVE" : "REVIEW"}
+                  </span>
+                </div>
+                <TagRows key={session.sessionId} tags={session.tags} />
+              </section>
+            </>
+          ) : (
+            <>
+              <section className="scan-hero" aria-labelledby="scan-hero-title">
+                <CartonArtwork />
+                <div className="scan-hero-top">
+                  <span className="hero-kicker">
+                    <Radio size={16} /> RFID simulator
+                  </span>
+                  <button
+                    type="button"
+                    className="camera-hud-button"
+                    aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
+                    title={cameraEnabled ? "Turn camera off" : "Turn camera on"}
+                    onClick={toggleCamera}
+                  >
+                    {cameraEnabled ? <Camera size={18} /> : <CameraOff size={18} />}
+                  </button>
+                </div>
+                <div className="scan-hero-copy">
+                  <h2 id="scan-hero-title">
+                    Ready to <em>scan.</em>
+                  </h2>
+                  <p>Choose an area and conveyor to start scanning cartons.</p>
+                </div>
+                <Button size="lg" className="primary-action hero-action" onClick={onStart}>
+                  <ScanLine size={19} /> Start scan <ArrowUpRight className="action-arrow" />
+                </Button>
+              </section>
+              <div className="scan-caveat">
+                <AlertCircle size={18} />
+                <p>RFID reads are simulated. Each unique tag represents one scanned carton.</p>
+              </div>
+            </>
+          )}
         </div>
 
-        {recent.length > 0 ? (
-          <div className="transaction-list recent-list">
-            {recent.map((transaction) => (
-              <TransactionRow
-                key={transaction.transactionId}
-                transaction={transaction}
-                onClick={() => onOpenTransaction(transaction)}
-              />
-            ))}
+        <section className="list-section recent-section">
+          <div className="section-heading">
+            <div>
+              <h2>Recent scans</h2>
+              <p>Saved on this device</p>
+            </div>
+            <Button variant="ghost" className="see-all-button" onClick={onOpenHistory}>
+              See all <ArrowRight className="h-4 w-4" />
+            </Button>
           </div>
-        ) : (
-          <div className="recent-empty">
-            <span className="empty-icon"><History className="h-5 w-5" /></span>
-            <div><strong>No saved scans</strong><span>Transactions will appear here.</span></div>
-          </div>
-        )}
-      </section>
+
+          {recent.length > 0 ? (
+            <div className="transaction-list recent-list">
+              {recent.map((transaction) => (
+                <TransactionRow
+                  key={transaction.transactionId}
+                  transaction={transaction}
+                  onClick={() => onOpenTransaction(transaction)}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="recent-empty">
+              <span className="empty-icon">
+                <History className="h-5 w-5" />
+              </span>
+              <div>
+                <strong>No saved scans</strong>
+                <span>Your saved scans will appear here.</span>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
@@ -642,12 +854,21 @@ function TransactionRow({
 }) {
   return (
     <Button variant="ghost" className="transaction-row" onClick={onClick}>
-      <span className="transaction-row-icon"><Boxes className="h-4 w-4" /></span>
+      <span className="transaction-row-icon">
+        <Boxes className="h-4 w-4" />
+      </span>
       <span className="transaction-row-main">
         <strong>{transaction.transactionId}</strong>
-        <span>{formatDateTime(transaction.savedAt)}</span>
+        <span>
+          {transaction.area && transaction.conveyor
+            ? `${transaction.area} · ${transaction.conveyor}`
+            : formatDateTime(transaction.savedAt)}
+        </span>
       </span>
-      <span className="transaction-row-count">{transaction.totalUniqueTags}<small>tags</small></span>
+      <span className="transaction-row-count">
+        {transaction.totalUniqueTags}
+        <small>cartons</small>
+      </span>
       <ChevronRight className="transaction-row-chevron h-4 w-4" />
     </Button>
   );
@@ -676,10 +897,13 @@ function HistoryScreen({
     <div className="screen-content history-screen">
       <div className="screen-heading">
         <div>
-          <p className="eyebrow">LOCAL ARCHIVE</p>
           <h1>History</h1>
+          <p>Find scans saved on this device.</p>
         </div>
-        <span className="history-total">{transactions.length}<small>saved</small></span>
+        <span className="history-total">
+          {transactions.length}
+          <small>scans</small>
+        </span>
       </div>
 
       <div className="history-filters">
@@ -719,7 +943,9 @@ function HistoryScreen({
 
       <div className="history-results-heading">
         <span>TRANSACTIONS</span>
-        <span>{filtered.length} {filtered.length === 1 ? "RESULT" : "RESULTS"}</span>
+        <span>
+          {filtered.length} {filtered.length === 1 ? "RESULT" : "RESULTS"}
+        </span>
       </div>
 
       {filtered.length > 0 ? (
@@ -735,12 +961,16 @@ function HistoryScreen({
       ) : (
         <div className="history-empty">
           <span className="empty-icon large-empty-icon">
-            {transactions.length === 0 ? <History className="h-6 w-6" /> : <Search className="h-6 w-6" />}
+            {transactions.length === 0 ? (
+              <History className="h-6 w-6" />
+            ) : (
+              <Search className="h-6 w-6" />
+            )}
           </span>
-          <h2>{transactions.length === 0 ? "No saved transactions" : "No matching results"}</h2>
+          <h2>{transactions.length === 0 ? "No saved scans" : "No matching results"}</h2>
           <p>
             {transactions.length === 0
-              ? "Saved scans on this device will appear here."
+              ? "Your saved scans will appear here."
               : "Try another transaction ID, tag ID, or date."}
           </p>
           {transactions.length > 0 && (search || dateFilter) ? (
@@ -765,14 +995,19 @@ function ProfileScreen({ operator, onLogout }: { operator: Operator; onLogout: (
     <div className="screen-content profile-screen">
       <div className="screen-heading">
         <div>
-          <p className="eyebrow">ACCOUNT</p>
           <h1>Profile</h1>
+          <p>Manage your local operator session.</p>
         </div>
-        <span className="profile-status"><span className="mode-dot" />ACTIVE</span>
+        <span className="profile-status">
+          <span className="mode-dot" />
+          ACTIVE
+        </span>
       </div>
 
       <section className="profile-identity">
-        <div className="profile-avatar"><UserRound className="h-7 w-7" /></div>
+        <div className="profile-avatar">
+          <UserRound className="h-7 w-7" />
+        </div>
         <div>
           <h2>{operator.name}</h2>
           <span>Operator account</span>
@@ -782,7 +1017,9 @@ function ProfileScreen({ operator, onLogout }: { operator: Operator; onLogout: (
       <section className="profile-details">
         <div className="profile-detail-heading">
           <span>OPERATOR DETAILS</span>
-          <span className="verified-label"><ShieldCheck className="h-3.5 w-3.5" /> DEMO</span>
+          <span className="verified-label">
+            <ShieldCheck className="h-3.5 w-3.5" /> DEMO
+          </span>
         </div>
         <div className="profile-detail-row">
           <span>NIK</span>
@@ -806,7 +1043,10 @@ function ProfileScreen({ operator, onLogout }: { operator: Operator; onLogout: (
       <Button variant="outline" className="logout-button" onClick={onLogout}>
         <LogOut className="h-4 w-4" /> Sign out
       </Button>
-      <p className="profile-local-note"><ArrowDownRight className="h-3.5 w-3.5" />Saved transactions stay on this device.</p>
+      <p className="profile-local-note">
+        <ArrowDownRight className="h-3.5 w-3.5" />
+        Saved transactions stay on this device.
+      </p>
     </div>
   );
 }
@@ -816,35 +1056,66 @@ function TransactionDetails({ transaction }: { transaction: ScanTransaction }) {
     <div className="transaction-details">
       <div className="detail-summary">
         <div className="detail-total">
-          <span className="eyebrow">UNIQUE TAGS</span>
+          <span className="eyebrow">CARTONS SCANNED</span>
           <strong>{transaction.totalUniqueTags}</strong>
         </div>
-        <span className="detail-source"><Radio className="h-3.5 w-3.5" />DEMO</span>
+        <span className="detail-source">
+          <Radio className="h-3.5 w-3.5" />
+          DEMO
+        </span>
       </div>
 
       <dl className="detail-facts">
-        <div><dt>Transaction ID</dt><dd className="detail-mono">{transaction.transactionId}</dd></div>
-        <div><dt>Session ID</dt><dd className="detail-mono">{transaction.sessionId}</dd></div>
-        <div><dt>Operator</dt><dd>{transaction.operatorName} · {transaction.operatorNik}</dd></div>
-        <div><dt>Started</dt><dd>{formatDateTime(transaction.startedAt)}</dd></div>
-        <div><dt>Stopped</dt><dd>{formatDateTime(transaction.stoppedAt)}</dd></div>
-        <div><dt>Saved</dt><dd>{formatDateTime(transaction.savedAt)}</dd></div>
+        <div>
+          <dt>Transaction ID</dt>
+          <dd className="detail-mono">{transaction.transactionId}</dd>
+        </div>
+        <div>
+          <dt>Session ID</dt>
+          <dd className="detail-mono">{transaction.sessionId}</dd>
+        </div>
+        <div>
+          <dt>Area</dt>
+          <dd>{transaction.area || "Not recorded"}</dd>
+        </div>
+        <div>
+          <dt>Conveyor</dt>
+          <dd>{transaction.conveyor || "Not recorded"}</dd>
+        </div>
+        <div>
+          <dt>Operator</dt>
+          <dd>
+            {transaction.operatorName} · {transaction.operatorNik}
+          </dd>
+        </div>
+        <div>
+          <dt>Started</dt>
+          <dd>{formatDateTime(transaction.startedAt)}</dd>
+        </div>
+        <div>
+          <dt>Stopped</dt>
+          <dd>{formatDateTime(transaction.stoppedAt)}</dd>
+        </div>
+        <div>
+          <dt>Saved</dt>
+          <dd>{formatDateTime(transaction.savedAt)}</dd>
+        </div>
       </dl>
 
       <div className="detail-tags-heading">
-        <h3>Tag details</h3>
-        <span>{transaction.tags.length} items</span>
+        <h3>Carton details</h3>
+        <span>{transaction.tags.length} cartons</span>
       </div>
-      <div className="detail-tag-list">
-        {transaction.tags.map((tag, index) => (
-          <div className="detail-tag-row" key={`${tag.tagId}-${tag.firstSeenAt}`}>
-            <span className="tag-index">{String(index + 1).padStart(2, "0")}</span>
-            <div><strong>{tag.tagId}</strong><span>First read · {formatDateTime(tag.firstSeenAt)}</span></div>
-            <Check className="tag-check h-4 w-4" />
-          </div>
-        ))}
-      </div>
-      <p className="detail-readonly"><ShieldCheck className="h-3.5 w-3.5" />Saved transaction · read only</p>
+      <TagRows
+        key={transaction.transactionId}
+        tags={transaction.tags}
+        className="detail-tag-list"
+        label="Carton details"
+      />
+      <p className="detail-readonly">
+        <ShieldCheck className="h-3.5 w-3.5" />
+        Saved transaction · read only
+      </p>
     </div>
   );
 }
@@ -854,6 +1125,9 @@ export function CartonCountApp() {
   const [operator, setOperator] = useState<Operator | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("scan");
   const [scanSession, setScanSession] = useState<ScanSession | null>(null);
+  const [scanSetupOpen, setScanSetupOpen] = useState(false);
+  const [selectedArea, setSelectedArea] = useState("");
+  const [selectedConveyor, setSelectedConveyor] = useState("");
   const [lastReadEvent, setLastReadEvent] = useState<LastReadEvent>(null);
   const [transactions, setTransactions] = useState<ScanTransaction[]>([]);
   const [latestTransaction, setLatestTransaction] = useState<ScanTransaction | null>(null);
@@ -867,7 +1141,12 @@ export function CartonCountApp() {
       const savedSession = window.localStorage.getItem(AUTH_STORAGE_KEY);
       if (savedSession) {
         const parsed: unknown = JSON.parse(savedSession);
-        if (typeof parsed === "object" && parsed !== null && "nik" in parsed && parsed.nik === DEMO_OPERATOR.nik) {
+        if (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          "nik" in parsed &&
+          parsed.nik === DEMO_OPERATOR.nik
+        ) {
           setOperator(DEMO_OPERATOR);
         }
       }
@@ -914,12 +1193,28 @@ export function CartonCountApp() {
     setActiveTab("scan");
   }
 
+  function openScanSetup() {
+    setSelectedArea("");
+    setSelectedConveyor("");
+    setScanSetupOpen(true);
+  }
+
   function startScan() {
+    if (!selectedArea || !selectedConveyor) return;
+
     simulatorCursor.current = 0;
     setLatestTransaction(null);
     setLastReadEvent(null);
-    setScanSession(createScanSession(makeLocalId("SESSION"), new Date().toISOString()));
+    setScanSession(
+      createScanSession(
+        makeLocalId("SESSION"),
+        new Date().toISOString(),
+        selectedArea,
+        selectedConveyor,
+      ),
+    );
     setActiveTab("scan");
+    setScanSetupOpen(false);
   }
 
   function stopScan() {
@@ -1040,19 +1335,30 @@ export function CartonCountApp() {
     <div className="carton-app-frame">
       <header className="carton-topbar">
         <AppWordmark />
-        <span className="topbar-operator"><span className="topbar-avatar">OD</span>{operator.name}</span>
+        <Button
+          variant="ghost"
+          className="topbar-operator"
+          aria-label={`Operator profile for ${operator.name}`}
+          onClick={() => handleNavigation("profile")}
+        >
+          <span className="topbar-avatar">
+            <UserRound size={17} />
+          </span>
+        </Button>
       </header>
 
-      <main className="carton-main">
+      <main className="carton-main" key={activeTab}>
         {activeTab === "scan" ? (
           <ScanScreen
             session={scanSession}
             latestTransaction={latestTransaction}
             lastReadEvent={lastReadEvent}
             transactions={visibleTransactions}
-            onStart={startScan}
+            onStart={openScanSetup}
             onStop={stopScan}
-            onResume={() => setScanSession((current) => current ? resumeScanSession(current) : current)}
+            onResume={() =>
+              setScanSession((current) => (current ? resumeScanSession(current) : current))
+            }
             onCancel={askToCancel}
             onSave={() => {
               setSaveError("");
@@ -1074,19 +1380,21 @@ export function CartonCountApp() {
       <nav className="bottom-navigation" aria-label="Main navigation">
         <Button
           variant="ghost"
-          className={`bottom-tab${activeTab === "scan" ? " is-active" : ""}`}
-          aria-current={activeTab === "scan" ? "page" : undefined}
-          onClick={() => handleNavigation("scan")}
-        >
-          <ScanLine className="h-5 w-5" /><span>Scan</span>
-        </Button>
-        <Button
-          variant="ghost"
           className={`bottom-tab${activeTab === "history" ? " is-active" : ""}`}
           aria-current={activeTab === "history" ? "page" : undefined}
           onClick={() => handleNavigation("history")}
         >
-          <History className="h-5 w-5" /><span>History</span>
+          <History className="h-5 w-5" />
+          <span>History</span>
+        </Button>
+        <Button
+          variant="ghost"
+          className={`bottom-tab scan-tab${activeTab === "scan" ? " is-active" : ""}`}
+          aria-current={activeTab === "scan" ? "page" : undefined}
+          onClick={() => handleNavigation("scan")}
+        >
+          <ScanLine className="h-5 w-5" />
+          <span>Scan</span>
         </Button>
         <Button
           variant="ghost"
@@ -1094,9 +1402,77 @@ export function CartonCountApp() {
           aria-current={activeTab === "profile" ? "page" : undefined}
           onClick={() => handleNavigation("profile")}
         >
-          <UserRound className="h-5 w-5" /><span>Profile</span>
+          <UserRound className="h-5 w-5" />
+          <span>Profile</span>
         </Button>
       </nav>
+
+      <Dialog
+        open={scanSetupOpen}
+        onOpenChange={(open) => {
+          setScanSetupOpen(open);
+          if (!open) {
+            setSelectedArea("");
+            setSelectedConveyor("");
+          }
+        }}
+      >
+        <DialogContent className="confirmation-dialog scan-setup-dialog">
+          <DialogHeader className="confirmation-dialog-header">
+            <span className="setup-kicker">
+              <ScanLine size={16} /> SCAN SETUP
+            </span>
+            <DialogTitle>Select an area and conveyor</DialogTitle>
+            <DialogDescription>
+              Choose a work area and conveyor before scanning cartons.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="scan-setup-fields">
+            <div className="scan-setup-field">
+              <span id="scan-area-label">Area</span>
+              <Select value={selectedArea} onValueChange={setSelectedArea}>
+                <SelectTrigger aria-labelledby="scan-area-label">
+                  <SelectValue placeholder="Choose an area" />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCAN_AREAS.map((area) => (
+                    <SelectItem key={area} value={area}>
+                      {area}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="scan-setup-field">
+              <span id="scan-conveyor-label">Conveyor</span>
+              <Select value={selectedConveyor} onValueChange={setSelectedConveyor}>
+                <SelectTrigger aria-labelledby="scan-conveyor-label">
+                  <SelectValue placeholder="Choose a conveyor" />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCAN_CONVEYORS.map((conveyor) => (
+                    <SelectItem key={conveyor} value={conveyor}>
+                      {conveyor}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter className="confirmation-footer">
+            <Button variant="outline" onClick={() => setScanSetupOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              className="primary-action"
+              onClick={startScan}
+              disabled={!selectedArea || !selectedConveyor}
+            >
+              <ScanLine size={17} /> Start scan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={confirmation !== null}
@@ -1108,23 +1484,39 @@ export function CartonCountApp() {
         }}
       >
         <DialogContent className="confirmation-dialog">
-          <DialogHeader>
+          <DialogHeader className="confirmation-dialog-header">
             <DialogTitle>{confirmationTitle}</DialogTitle>
             <DialogDescription>{confirmationDescription}</DialogDescription>
           </DialogHeader>
           {confirmation?.kind === "save" && scanSession ? (
             <div className="confirmation-summary">
-              <span><Tag className="h-4 w-4" />Unique tags</span>
+              <span>
+                <Tag className="h-4 w-4" />
+                Cartons scanned
+              </span>
               <strong>{scanSession.tags.length}</strong>
             </div>
           ) : null}
-          {saveError ? <p className="form-error" role="alert"><AlertCircle className="h-4 w-4" />{saveError}</p> : null}
+          {saveError ? (
+            <p className="form-error" role="alert">
+              <AlertCircle className="h-4 w-4" />
+              {saveError}
+            </p>
+          ) : null}
           <DialogFooter className="confirmation-footer">
-            <Button variant="outline" onClick={() => setConfirmation(null)}>Go back</Button>
+            <Button variant="outline" onClick={() => setConfirmation(null)}>
+              Go back
+            </Button>
             <Button
-              variant={confirmation?.kind === "cancel" || confirmation?.kind === "logout" ? "destructive" : "default"}
+              variant={
+                confirmation?.kind === "cancel" || confirmation?.kind === "logout"
+                  ? "destructive"
+                  : "default"
+              }
               onClick={confirmAction}
-              disabled={confirmation?.kind === "save" && (!scanSession || scanSession.tags.length === 0)}
+              disabled={
+                confirmation?.kind === "save" && (!scanSession || scanSession.tags.length === 0)
+              }
             >
               {confirmationButtonLabel}
             </Button>
@@ -1143,7 +1535,9 @@ export function CartonCountApp() {
             <>
               <DialogHeader className="transaction-dialog-header">
                 <span className="eyebrow">TRANSACTION DETAIL</span>
-                <DialogTitle className="transaction-dialog-title">{selectedTransaction.transactionId}</DialogTitle>
+                <DialogTitle className="transaction-dialog-title">
+                  {selectedTransaction.transactionId}
+                </DialogTitle>
                 <DialogDescription>Saved scan record · Demo source</DialogDescription>
               </DialogHeader>
               <TransactionDetails transaction={selectedTransaction} />

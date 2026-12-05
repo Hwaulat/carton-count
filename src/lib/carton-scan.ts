@@ -17,6 +17,8 @@ export interface ScanTag {
 
 export interface ScanSession {
   sessionId: string;
+  area: string;
+  conveyor: string;
   status: "scanning" | "review";
   sourceMode: "simulated";
   startedAt: string;
@@ -30,6 +32,8 @@ export interface ScanSession {
 export interface ScanTransaction {
   transactionId: string;
   sessionId: string;
+  area?: string;
+  conveyor?: string;
   operatorNik: string;
   operatorName: string;
   sourceMode: "simulated";
@@ -49,9 +53,16 @@ export function isDemoLoginValid(nik: string, password: string): boolean {
   return nik === DEMO_CREDENTIALS.nik && password === DEMO_CREDENTIALS.password;
 }
 
-export function createScanSession(sessionId: string, startedAt: string): ScanSession {
+export function createScanSession(
+  sessionId: string,
+  startedAt: string,
+  area = "Area A",
+  conveyor = "Conveyor 1",
+): ScanSession {
   return {
     sessionId,
+    area,
+    conveyor,
     status: "scanning",
     sourceMode: "simulated",
     startedAt,
@@ -109,6 +120,8 @@ export function createScanTransaction(
   return {
     transactionId,
     sessionId: session.sessionId,
+    area: session.area,
+    conveyor: session.conveyor,
     operatorNik: DEMO_OPERATOR.nik,
     operatorName: DEMO_OPERATOR.name,
     sourceMode: session.sourceMode,
