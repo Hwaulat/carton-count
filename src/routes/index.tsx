@@ -1,23 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { CartonCountApp } from "@/components/carton-count-app";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "Carton Count — RFID Carton Scanner" },
+      {
+        name: "description",
+        content: "Mobile-first RFID carton scanning demo with simulated bulk reads and local transaction history.",
+      },
+      { property: "og:title", content: "Carton Count — RFID Carton Scanner" },
+      {
+        property: "og:description",
+        content: "Simulate bulk RFID tag reads, review unique tags, and save scan transactions on this device.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: CartonCountApp,
 });
-
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
-}

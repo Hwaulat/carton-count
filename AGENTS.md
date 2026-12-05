@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project implementation decisions
+- Keep the MVP as a mobile-first TanStack Start web app with local demo sign-in, a replaceable scan-source boundary, and same-device transaction storage; this follows the PRD's local prototype scope without pretending browser code integrates a physical RFID reader.

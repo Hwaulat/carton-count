@@ -1,0 +1,169 @@
+export const DEMO_CREDENTIALS = {
+  nik: "000001",
+  password: "Demo123!",
+} as const;
+
+export const DEMO_OPERATOR = {
+  nik: DEMO_CREDENTIALS.nik,
+  name: "Operator Demo",
+} as const;
+
+export const TRANSACTIONS_STORAGE_KEY = "carton-count.transactions.v1";
+
+export interface ScanTag {
+  tagId: string;
+  firstSeenAt: string;
+}
+
+export interface ScanSession {
+  sessionId: string;
+  status: "scanning" | "review";
+  sourceMode: "simulated";
+  startedAt: string;
+  stoppedAt: string | null;
+  tags: ScanTag[];
+  readCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+}
+
+export interface ScanTransaction {
+  transactionId: string;
+  sessionId: string;
+  operatorNik: string;
+  operatorName: string;
+  sourceMode: "simulated";
+  startedAt: string;
+  stoppedAt: string;
+  savedAt: string;
+  totalUniqueTags: number;
+  tags: ScanTag[];
+}
+
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function isDemoLoginValid(nik: string, password: string): boolean {
+  return nik === DEMO_CREDENTIALS.nik && password === DEMO_CREDENTIALS.password;
+}
+
+export function createScanSession(sessionId: string, startedAt: string): ScanSession {
+  return {
+    sessionId,
+    status: "scanning",
+    sourceMode: "simulated",
+    startedAt,
+    stoppedAt: null,
+    tags: [],
+    readCount: 0,
+    duplicateCount: 0,
+    invalidCount: 0,
+  };
+}
+
+export function resumeScanSession(session: ScanSession): ScanSession {
+  return { ...session, status: "scanning", stoppedAt: null };
+}
+
+export function stopScanSession(session: ScanSession, stoppedAt: string): ScanSession {
+  return { ...session, status: "review", stoppedAt };
+}
+
+export function recordTagRead(
+  session: ScanSession,
+  tagId: string,
+  firstSeenAt: string,
+): ScanSession {
+  if (session.status !== "scanning") return session;
+
+  const readCount = session.readCount + 1;
+  if (tagId.trim().length === 0) {
+    return { ...session, readCount, invalidCount: session.invalidCount + 1 };
+  }
+
+  if (session.tags.some((tag) => tag.tagId === tagId)) {
+    return { ...session, readCount, duplicateCount: session.duplicateCount + 1 };
+  }
+
+  return {
+    ...session,
+    readCount,
+    tags: [...session.tags, { tagId, firstSeenAt }],
+  };
+}
+
+export function createScanTransaction(
+  session: ScanSession,
+  savedAt: string,
+  transactionId: string,
+): ScanTransaction {
+  if (session.status !== "review" || session.stoppedAt === null) {
+    throw new Error("Stop the scan before saving the transaction.");
+  }
+  if (session.tags.length === 0) {
+    throw new Error("At least one valid tag is required.");
+  }
+
+  return {
+    transactionId,
+    sessionId: session.sessionId,
+    operatorNik: DEMO_OPERATOR.nik,
+    operatorName: DEMO_OPERATOR.name,
+    sourceMode: session.sourceMode,
+    startedAt: session.startedAt,
+    stoppedAt: session.stoppedAt,
+    savedAt,
+    totalUniqueTags: session.tags.length,
+    tags: session.tags.map((tag) => ({ ...tag })),
+  };
+}
+
+function isStoredTransaction(value: unknown): value is ScanTransaction {
+  if (typeof value !== "object" || value === null) return false;
+  const transaction = value as Partial<ScanTransaction>;
+  return (
+    typeof transaction.transactionId === "string" &&
+    typeof transaction.sessionId === "string" &&
+    typeof transaction.operatorNik === "string" &&
+    typeof transaction.operatorName === "string" &&
+    transaction.sourceMode === "simulated" &&
+    typeof transaction.startedAt === "string" &&
+    typeof transaction.stoppedAt === "string" &&
+    typeof transaction.savedAt === "string" &&
+    Array.isArray(transaction.tags) &&
+    transaction.tags.every(
+      (tag) =>
+        typeof tag === "object" &&
+        tag !== null &&
+        typeof tag.tagId === "string" &&
+        typeof tag.firstSeenAt === "string",
+    ) &&
+    transaction.totalUniqueTags === transaction.tags.length
+  );
+}
+
+export function readSavedTransactions(storage: KeyValueStorage): ScanTransaction[] {
+  try {
+    const raw = storage.getItem(TRANSACTIONS_STORAGE_KEY);
+    if (raw === null) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isStoredTransaction) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveScanTransaction(
+  storage: KeyValueStorage,
+  transaction: ScanTransaction,
+): ScanTransaction[] {
+  const transactions = readSavedTransactions(storage);
+  const existing = transactions.find((saved) => saved.sessionId === transaction.sessionId);
+  if (existing) return transactions;
+
+  const updated = [transaction, ...transactions];
+  storage.setItem(TRANSACTIONS_STORAGE_KEY, JSON.stringify(updated));
+  return updated;
+}
