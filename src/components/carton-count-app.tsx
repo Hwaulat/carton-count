@@ -27,6 +27,7 @@ import {
   Signal,
   Square,
   Tag,
+  Trash2,
   UserRound,
   X,
   Wifi,
@@ -52,6 +53,9 @@ import {
 } from "@/components/ui/select";
 import {
   createScanSession,
+  isCartonAssigned,
+  isTransactionAssigned,
+  deleteSavedTag,
   createScanTransaction,
   DEMO_CREDENTIALS,
   DEMO_OPERATOR,
@@ -376,8 +380,10 @@ function AssignmentDialog({
           <DialogTitle>Assign SKU & production line</DialogTitle>
           <DialogDescription>
             Apply to {count} selected {noun}
-            {noun === "transactions" ? " (all cartons in each transaction)" : " across all pages"}.
-            Existing assignments will be replaced.
+            {noun === "transactions"
+              ? " (unassigned cartons in each transaction)"
+              : " across all pages"}
+            .
           </DialogDescription>
         </DialogHeader>
         <form
@@ -498,16 +504,26 @@ function TagRows({
   className = "tag-list",
   label = "Scanned cartons",
   onAssign,
+  onDelete,
+  pendingOnly = false,
 }: {
   tags: ScanSession["tags"];
   className?: string;
   label?: string;
+  onDelete?: ((tagId: string) => void) | undefined;
+  pendingOnly?: boolean;
   onAssign?:
     ((ids: string[], sku: string, line: string, details?: BarcodeDetails) => void) | undefined;
 }) {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const editableIds = tags
+    .filter((tag) => !pendingOnly || !isCartonAssigned(tag))
+    .map((tag) => tag.tagId);
+  const selectedIds = selected.filter((id) => editableIds.includes(id));
   const pageCount = Math.ceil(tags.length / CARTONS_PER_PAGE);
   const visibleTags = tags.slice(page * CARTONS_PER_PAGE, (page + 1) * CARTONS_PER_PAGE);
 
@@ -528,8 +544,8 @@ function TagRows({
     <>
       {onAssign ? (
         <SelectionToolbar
-          ids={tags.map((tag) => tag.tagId)}
-          selected={selected}
+          ids={editableIds}
+          selected={selectedIds}
           onSelect={setSelected}
           onAssign={() => setAssignOpen(true)}
           noun="cartons"
@@ -538,30 +554,91 @@ function TagRows({
       <AssignmentDialog
         open={assignOpen}
         onOpenChange={setAssignOpen}
-        count={selected.length}
+        count={selectedIds.length}
         noun="cartons"
         onApply={(sku, line, details) => {
-          onAssign?.(selected, sku, line, details);
+          onAssign?.(selectedIds, sku, line, details);
           setSelected([]);
         }}
       />
+      <Dialog
+        open={deleteId !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteId(null);
+            setDeleteError("");
+          }
+        }}
+      >
+        <DialogContent className="assignment-dialog">
+          <DialogHeader>
+            <DialogTitle>Delete scanned tag?</DialogTitle>
+            <DialogDescription>
+              Remove {deleteId} from this scan. The carton count will be updated. If this is the
+              last carton, the empty scan will also be removed.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError ? (
+            <p className="form-error" role="alert">
+              {deleteError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteId(null)}>
+              Keep tag
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (!deleteId) return;
+                try {
+                  onDelete?.(deleteId);
+                  setSelected((current) => current.filter((id) => id !== deleteId));
+                  setDeleteId(null);
+                  setDeleteError("");
+                } catch {
+                  setDeleteError("Unable to delete this tag. Please retry.");
+                }
+              }}
+            >
+              Delete tag
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className={className} role="list" aria-label={label}>
         {visibleTags.map((tag, index) => (
           <div className="selectable-carton" role="listitem" key={tag.tagId}>
-            {onAssign ? (
-              <label className="carton-select">
-                <Checkbox
-                  aria-label={`Select carton ${tag.tagId}`}
-                  checked={selected.includes(tag.tagId)}
-                  onCheckedChange={(checked) =>
-                    setSelected((current) =>
-                      checked === true
-                        ? [...current, tag.tagId]
-                        : current.filter((id) => id !== tag.tagId),
-                    )
-                  }
-                />
-              </label>
+            {onAssign && editableIds.includes(tag.tagId) ? (
+              <div className="carton-row-actions">
+                <label className="carton-select">
+                  <Checkbox
+                    aria-label={`Select carton ${tag.tagId}`}
+                    checked={selected.includes(tag.tagId)}
+                    onCheckedChange={(checked) =>
+                      setSelected((current) =>
+                        checked === true
+                          ? [...current, tag.tagId]
+                          : current.filter((id) => id !== tag.tagId),
+                      )
+                    }
+                  />
+                </label>
+                {onDelete ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="delete-tag-button"
+                    aria-label={`Delete tag ${tag.tagId}`}
+                    onClick={() => {
+                      setDeleteError("");
+                      setDeleteId(tag.tagId);
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             <details className="carton-card">
               <summary className="carton-card-summary">
@@ -895,12 +972,15 @@ function ScanScreen({
   onStop,
   onCancel,
   onSave,
-  onOpenHistory,
   onOpenTransaction,
   onBarcodes,
   onAssign,
+  onDelete,
+  onAssignTransactions,
 }: {
   onBarcodes: (codes: string[]) => void;
+  onDelete: (tagId: string) => void;
+  onAssignTransactions: (ids: string[], sku: string, line: string) => void;
   onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
   session: ScanSession | null;
   latestTransaction: ScanTransaction | null;
@@ -910,27 +990,21 @@ function ScanScreen({
   onStop: () => void;
   onCancel: () => void;
   onSave: () => void;
-  onOpenHistory: () => void;
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
-  const recent = transactions.slice(0, 3);
+  const recent = transactions.filter((transaction) => !isTransactionAssigned(transaction));
   const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [selectedRecent, setSelectedRecent] = useState<string[]>([]);
+  const [assignRecentOpen, setAssignRecentOpen] = useState(false);
+  const pendingSelection = selectedRecent.filter((id) =>
+    recent.some((transaction) => transaction.transactionId === id),
+  );
   const isScanning = session?.status === "scanning";
   const isReviewing = session?.status === "review";
   const toggleCamera = () => setCameraEnabled((enabled) => !enabled);
 
   return (
     <div className="screen-content scan-screen">
-      <div className="screen-heading">
-        <div>
-          <h1>{latestTransaction && !session ? "Scan complete" : "Carton scan"}</h1>
-          <p>Scan multiple barcodes together, then review and assign cartons.</p>
-        </div>
-        <span className="mode-pill">
-          <span className="mode-dot" /> Local mode
-        </span>
-      </div>
-
       <div className="scan-workspace">
         <div className="scan-workbench">
           {latestTransaction && !session ? (
@@ -938,11 +1012,16 @@ function ScanScreen({
               <div className="success-icon">
                 <CheckCircle2 className="h-7 w-7" />
               </div>
-              <p className="eyebrow">TRANSACTION SAVED</p>
-              <h2>
+              <h2>Last transaction scanned</h2>
+              <p className="last-scan-total">
                 {latestTransaction.totalUniqueTags} carton
                 {latestTransaction.totalUniqueTags === 1 ? "" : "s"} scanned
-              </h2>
+              </p>
+              <p className="last-scan-status">
+                {isTransactionAssigned(latestTransaction)
+                  ? "Assigned · available in History"
+                  : "Awaiting SKU & production line"}
+              </p>
               {latestTransaction.area && latestTransaction.conveyor ? (
                 <p className="success-location">
                   {latestTransaction.area} · {latestTransaction.conveyor}
@@ -1062,6 +1141,7 @@ function ScanScreen({
                   key={session.sessionId}
                   tags={session.tags}
                   onAssign={isReviewing ? onAssign : undefined}
+                  onDelete={isReviewing ? onDelete : undefined}
                 />
               </section>
             </>
@@ -1108,31 +1188,62 @@ function ScanScreen({
           <div className="section-heading">
             <div>
               <h2>Recent scans</h2>
-              <p>Saved on this device</p>
+              <p>Awaiting SKU & production line</p>
             </div>
-            <Button variant="ghost" className="see-all-button" onClick={onOpenHistory}>
-              See all <ArrowRight className="h-4 w-4" />
-            </Button>
+            <span className="mode-pill">{recent.length} pending</span>
           </div>
 
           {recent.length > 0 ? (
-            <div className="transaction-list recent-list">
-              {recent.map((transaction) => (
-                <TransactionRow
-                  key={transaction.transactionId}
-                  transaction={transaction}
-                  onClick={() => onOpenTransaction(transaction)}
-                />
-              ))}
-            </div>
+            <>
+              <SelectionToolbar
+                ids={recent.map((transaction) => transaction.transactionId)}
+                selected={pendingSelection}
+                onSelect={setSelectedRecent}
+                onAssign={() => setAssignRecentOpen(true)}
+                noun="transactions"
+              />
+              <AssignmentDialog
+                open={assignRecentOpen}
+                onOpenChange={setAssignRecentOpen}
+                count={pendingSelection.length}
+                noun="transactions"
+                onApply={(sku, line) => {
+                  onAssignTransactions(pendingSelection, sku, line);
+                  setSelectedRecent([]);
+                }}
+              />
+              <div className="transaction-list recent-list">
+                {recent.map((transaction) => (
+                  <div className="selectable-transaction" key={transaction.transactionId}>
+                    <label className="carton-select">
+                      <Checkbox
+                        aria-label={`Select scan from ${formatDateTime(transaction.savedAt)}`}
+                        checked={pendingSelection.includes(transaction.transactionId)}
+                        onCheckedChange={(checked) =>
+                          setSelectedRecent((current) =>
+                            checked === true
+                              ? [...current, transaction.transactionId]
+                              : current.filter((id) => id !== transaction.transactionId),
+                          )
+                        }
+                      />
+                    </label>
+                    <TransactionRow
+                      transaction={transaction}
+                      onClick={() => onOpenTransaction(transaction)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
             <div className="recent-empty">
               <span className="empty-icon">
                 <History className="h-5 w-5" />
               </span>
               <div>
-                <strong>No saved scans</strong>
-                <span>Your saved scans will appear here.</span>
+                <strong>No unassigned scans</strong>
+                <span>Scans awaiting SKU and production line will appear here.</span>
               </div>
             </div>
           )}
@@ -1179,14 +1290,10 @@ function TransactionRow({
 function HistoryScreen({
   transactions,
   onOpenTransaction,
-  onAssign,
 }: {
-  onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
   transactions: ScanTransaction[];
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [assignOpen, setAssignOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const normalizedSearch = search.trim().toLowerCase();
@@ -1202,15 +1309,12 @@ function HistoryScreen({
     return matchesText && matchesDate;
   });
 
-  const visibleSelected = selected.filter((id) =>
-    filtered.some((item) => item.transactionId === id),
-  );
   return (
     <div className="screen-content history-screen">
       <div className="screen-heading">
         <div>
           <h1>History</h1>
-          <p>Find scans saved on this device.</p>
+          <p>Transactions with SKU and production line assigned.</p>
         </div>
         <span className="history-total">
           {transactions.length}
@@ -1253,23 +1357,6 @@ function HistoryScreen({
         </label>
       </div>
 
-      <SelectionToolbar
-        ids={filtered.map((item) => item.transactionId)}
-        selected={visibleSelected}
-        onSelect={setSelected}
-        onAssign={() => setAssignOpen(true)}
-        noun="transactions"
-      />
-      <AssignmentDialog
-        open={assignOpen}
-        onOpenChange={setAssignOpen}
-        count={visibleSelected.length}
-        noun="transactions"
-        onApply={(sku, line, details) => {
-          onAssign(visibleSelected, sku, line, details);
-          setSelected([]);
-        }}
-      />
       <div className="history-results-heading">
         <span>TRANSACTIONS</span>
         <span>
@@ -1280,25 +1367,11 @@ function HistoryScreen({
       {filtered.length > 0 ? (
         <div className="transaction-list history-list">
           {filtered.map((transaction) => (
-            <div className="selectable-transaction" key={transaction.transactionId}>
-              <label className="carton-select">
-                <Checkbox
-                  aria-label={`Select scan from ${formatDateTime(transaction.savedAt)}`}
-                  checked={selected.includes(transaction.transactionId)}
-                  onCheckedChange={(checked) =>
-                    setSelected((current) =>
-                      checked === true
-                        ? [...current, transaction.transactionId]
-                        : current.filter((id) => id !== transaction.transactionId),
-                    )
-                  }
-                />
-              </label>
-              <TransactionRow
-                transaction={transaction}
-                onClick={() => onOpenTransaction(transaction)}
-              />
-            </div>
+            <TransactionRow
+              key={transaction.transactionId}
+              transaction={transaction}
+              onClick={() => onOpenTransaction(transaction)}
+            />
           ))}
         </div>
       ) : (
@@ -1310,10 +1383,10 @@ function HistoryScreen({
               <Search className="h-6 w-6" />
             )}
           </span>
-          <h2>{transactions.length === 0 ? "No saved scans" : "No matching results"}</h2>
+          <h2>{transactions.length === 0 ? "No assigned transactions" : "No matching results"}</h2>
           <p>
             {transactions.length === 0
-              ? "Your saved scans will appear here."
+              ? "Assign SKU and production line to all cartons in Recent scans to move a transaction here."
               : "Try another barcode, SKU, or date."}
           </p>
           {transactions.length > 0 && (search || dateFilter) ? (
@@ -1397,8 +1470,10 @@ function ProfileScreen({ operator, onLogout }: { operator: Operator; onLogout: (
 function TransactionDetails({
   transaction,
   onAssign,
+  onDelete,
 }: {
   transaction: ScanTransaction;
+  onDelete: (tagId: string) => void;
   onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
 }) {
   return (
@@ -1452,11 +1527,15 @@ function TransactionDetails({
         tags={transaction.tags}
         className="detail-tag-list"
         label="Carton details"
-        onAssign={onAssign}
+        onAssign={isTransactionAssigned(transaction) ? undefined : onAssign}
+        onDelete={isTransactionAssigned(transaction) ? undefined : onDelete}
+        pendingOnly
       />
       <p className="detail-readonly">
         <ShieldCheck className="h-3.5 w-3.5" />
-        Saved on this device · assignments can be updated
+        {isTransactionAssigned(transaction)
+          ? "Assigned transaction · read only"
+          : "Select unassigned cartons to assign SKU and production line"}
       </p>
     </div>
   );
@@ -1561,6 +1640,21 @@ function CartonCountContent() {
     setLatestTransaction((current) =>
       current
         ? (updated.find((item) => item.transactionId === current.transactionId) ?? current)
+        : null,
+    );
+  }
+
+  function persistDelete(transactionId: string, tagId: string) {
+    const updated = deleteSavedTag(window.localStorage, transactionId, tagId);
+    setTransactions(updated);
+    setSelectedTransaction((current) =>
+      current
+        ? (updated.find((item) => item.transactionId === current.transactionId) ?? null)
+        : null,
+    );
+    setLatestTransaction((current) =>
+      current
+        ? (updated.find((item) => item.transactionId === current.transactionId) ?? null)
         : null,
     );
   }
@@ -1738,6 +1832,14 @@ function CartonCountContent() {
         {activeTab === "scan" ? (
           <ScanScreen
             session={scanSession}
+            onAssignTransactions={(ids, sku, line) => persistAssignment(ids, null, sku, line)}
+            onDelete={(tagId) =>
+              setScanSession((current) =>
+                current?.status === "review"
+                  ? { ...current, tags: current.tags.filter((tag) => tag.tagId !== tagId) }
+                  : current,
+              )
+            }
             onBarcodes={captureBarcodes}
             onAssign={(ids, sku, line, details) =>
               setScanSession((current) =>
@@ -1746,7 +1848,7 @@ function CartonCountContent() {
                   : current,
               )
             }
-            latestTransaction={latestTransaction}
+            latestTransaction={latestTransaction ?? visibleTransactions[0] ?? null}
             lastReadEvent={lastReadEvent}
             transactions={visibleTransactions}
             onStart={openScanSetup}
@@ -1756,13 +1858,11 @@ function CartonCountContent() {
               setSaveError("");
               setConfirmation({ kind: "save" });
             }}
-            onOpenHistory={() => handleNavigation("history")}
             onOpenTransaction={setSelectedTransaction}
           />
         ) : activeTab === "history" ? (
           <HistoryScreen
-            onAssign={(ids, sku, line, details) => persistAssignment(ids, null, sku, line, details)}
-            transactions={visibleTransactions}
+            transactions={visibleTransactions.filter(isTransactionAssigned)}
             onOpenTransaction={setSelectedTransaction}
           />
         ) : (
@@ -1933,6 +2033,7 @@ function CartonCountContent() {
               </DialogHeader>
               <TransactionDetails
                 transaction={selectedTransaction}
+                onDelete={(tagId) => persistDelete(selectedTransaction.transactionId, tagId)}
                 onAssign={(ids, sku, line, details) =>
                   persistAssignment([selectedTransaction.transactionId], ids, sku, line, details)
                 }

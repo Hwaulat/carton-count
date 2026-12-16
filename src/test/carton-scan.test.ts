@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   assignCartons,
+  deleteSavedTag,
+  isCartonAssigned,
+  isTransactionAssigned,
   applyMachineOutput,
   recordBarcodeBatch,
   readSavedTransactions,
@@ -39,6 +42,35 @@ function reviewedSession(sessionId = "SESSION-1") {
 }
 
 describe("Carton Count demo scan rules", () => {
+  it("classifies assignments and deletes pending tags without modifying completed transactions", () => {
+    const storage = memoryStorage();
+    const transaction = createScanTransaction(reviewedSession(), "2026-12-16T01:00:00Z", "TRX1");
+    saveScanTransaction(storage, transaction);
+    expect(isTransactionAssigned(transaction)).toBe(false);
+    expect(isTransactionAssigned({ ...transaction, tags: [] })).toBe(false);
+    expect(
+      isCartonAssigned({ tagId: "t", firstSeenAt: "now", sku: " ", productionLine: "1" }),
+    ).toBe(false);
+    const partial = updateSavedAssignments(storage, ["TRX1"], ["TAG001"], "SKU1", "1");
+    expect(isTransactionAssigned(partial[0]!)).toBe(false);
+    expect(() => deleteSavedTag(storage, "TRX1", "TAG001")).toThrow();
+    const removed = deleteSavedTag(storage, "TRX1", "TAG002");
+    expect(removed[0]?.totalUniqueTags).toBe(2);
+    expect(removed[0]?.tags.map((tag) => tag.tagId)).toEqual(["TAG001", "TAG003"]);
+    const completed = updateSavedAssignments(storage, ["TRX1"], null, "SKU2", "2");
+    expect(isTransactionAssigned(completed[0]!)).toBe(true);
+    expect(completed[0]?.tags[0]?.sku).toBe("SKU1");
+    expect(updateSavedAssignments(storage, ["TRX1"], null, "REASSIGNED", "3")).toEqual(completed);
+    expect(() => deleteSavedTag(storage, "TRX1", "TAG003")).toThrow();
+    const fresh = memoryStorage();
+    saveScanTransaction(fresh, {
+      ...transaction,
+      tags: [transaction.tags[0]!],
+      totalUniqueTags: 1,
+    });
+    expect(deleteSavedTag(fresh, "TRX1", "TAG001")).toEqual([]);
+    expect(readSavedTransactions(fresh)).toEqual([]);
+  });
   it("accepts the exact demo login and preserves the zero-padded NIK", () => {
     expect(DEMO_CREDENTIALS.nik).toBe("000001");
     expect(DEMO_OPERATOR.nik).toBe("000001");
@@ -150,10 +182,15 @@ describe("Batch barcode assignments", () => {
     ).toEqual([undefined, "SKU-A", undefined]);
     expect(loaded.find((item) => item.transactionId === "TRX2")).toEqual(second);
     updateSavedAssignments(storage, ["TRX1", "TRX2"], null, "SKU-B", "3");
+    const completed = readSavedTransactions(storage);
+    expect(completed.every(isTransactionAssigned)).toBe(true);
     expect(
-      readSavedTransactions(storage).every((item) =>
-        item.tags.every((tag) => tag.sku === "SKU-B" && tag.productionLine === "3"),
-      ),
+      completed.find((item) => item.transactionId === "TRX1")?.tags.map((tag) => tag.sku),
+    ).toEqual(["SKU-B", "SKU-A", "SKU-B"]);
+    expect(
+      completed
+        .find((item) => item.transactionId === "TRX2")
+        ?.tags.every((tag) => tag.sku === "SKU-B" && tag.productionLine === "3"),
     ).toBe(true);
     expect(assignCartons(first.tags, [], "unused", "9")).toEqual(first.tags);
   });

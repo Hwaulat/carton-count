@@ -2366,3 +2366,38 @@ body:has(.device-mockup) .app-dialog-overlay {
   background: var(--accent);
   color: var(--primary);
 }
+.carton-row-actions {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 0;
+}
+.carton-row-actions .carton-select {
+  min-width: 28px;
+  padding: 16px 4px;
+}
+.carton-row-actions .delete-tag-button {
+  width: 30px;
+  height: 44px;
+  margin-top: 4px;
+  color: var(--destructive);
+  border-radius: 8px;
+}
+.carton-row-actions .delete-tag-button svg {
+  width: 15px;
+  height: 15px;
+}
+.success-panel h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.last-scan-total {
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 600;
+}
+.last-scan-status {
+  margin-block: 8px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}

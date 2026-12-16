@@ -61,6 +61,30 @@ export interface KeyValueStorage {
   setItem(key: string, value: string): void;
 }
 
+export function isCartonAssigned(tag: ScanTag): boolean {
+  return Boolean(tag.sku?.trim() && tag.productionLine?.trim());
+}
+
+export function isTransactionAssigned(transaction: ScanTransaction): boolean {
+  return transaction.tags.length > 0 && transaction.tags.every(isCartonAssigned);
+}
+
+export function deleteSavedTag(storage: KeyValueStorage, transactionId: string, tagId: string) {
+  const updated = readSavedTransactions(storage).flatMap((transaction) => {
+    if (transaction.transactionId !== transactionId) return [transaction];
+    if (
+      isTransactionAssigned(transaction) ||
+      transaction.tags.some((tag) => tag.tagId === tagId && isCartonAssigned(tag))
+    ) {
+      throw new Error("Assigned cartons cannot be deleted.");
+    }
+    const tags = transaction.tags.filter((tag) => tag.tagId !== tagId);
+    return tags.length ? [{ ...transaction, tags, totalUniqueTags: tags.length }] : [];
+  });
+  storage.setItem(TRANSACTIONS_STORAGE_KEY, JSON.stringify(updated));
+  return updated;
+}
+
 export function isDemoLoginValid(nik: string, password: string): boolean {
   return nik === DEMO_CREDENTIALS.nik && password === DEMO_CREDENTIALS.password;
 }
@@ -225,12 +249,17 @@ export function updateSavedAssignments(
   details: BarcodeDetails = {},
 ) {
   const updated = readSavedTransactions(storage).map((transaction) =>
-    transactionIds.includes(transaction.transactionId)
+    transactionIds.includes(transaction.transactionId) && !isTransactionAssigned(transaction)
       ? {
           ...transaction,
           tags: assignCartons(
             transaction.tags,
-            cartonIds ?? transaction.tags.map((tag) => tag.tagId),
+            transaction.tags
+              .filter(
+                (tag) =>
+                  !isCartonAssigned(tag) && (cartonIds === null || cartonIds.includes(tag.tagId)),
+              )
+              .map((tag) => tag.tagId),
             sku,
             productionLine,
             details,
