@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   assignCartons,
+  applyMachineOutput,
   recordBarcodeBatch,
   readSavedTransactions,
   updateSavedAssignments,
@@ -156,4 +157,36 @@ describe("Batch barcode assignments", () => {
     ).toBe(true);
     expect(assignCartons(first.tags, [], "unused", "9")).toEqual(first.tags);
   });
+});
+
+it("keeps machine output independent from barcode counts and bulk product assignments", () => {
+  const session = recordBarcodeBatch(
+    createScanSession("batch", "now"),
+    ["CTN1", "CTN1", "CTN2"],
+    "now",
+  );
+  const output = applyMachineOutput(session.tags, [
+    { barcode: "CTN1", quantityUsed: 0 },
+    { barcode: "CTN2", quantityUsed: 24 },
+  ]);
+  expect(output.map((tag) => tag.quantityScan)).toEqual([1, 1]);
+  expect(output.map((tag) => tag.quantityUsed)).toEqual([0, 24]);
+  const assigned = assignCartons(output, ["CTN1"], "SAP-1", "1", {
+    materialSap: "MAT-1",
+    lotNo: "LOT-1",
+    recipientName: "Recipient A",
+  });
+  const reassigned = assignCartons(assigned, ["CTN1"], "SAP-2", "2", {
+    description: "Mineral Water",
+  });
+  expect(reassigned[0]).toMatchObject({
+    quantityUsed: 0,
+    quantityScan: 1,
+    sku: "SAP-2",
+    materialSap: "MAT-1",
+    lotNo: "LOT-1",
+    description: "Mineral Water",
+  });
+  expect(reassigned[1]).toEqual(output[1]);
+  expect(() => applyMachineOutput(session.tags, [{ barcode: "CTN1", quantityUsed: -1 }])).toThrow();
 });

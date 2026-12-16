@@ -126,7 +126,11 @@
   --hero-dark: oklch(0.185 0.032 145);
   --hero-light: oklch(0.29 0.08 26);
   --lifted: 0 12px 38px -28px oklch(0.27 0.058 134 / 45%);
-  --phone-width: 27rem;
+  --phone-width: 375px;
+  --phone-height: 812px;
+  --device-width: min(var(--phone-width), calc(100vw - 48px));
+  --device-height: min(var(--phone-height), calc(100dvh - 48px));
+  --app-height: calc(var(--device-height) - 70px);
   --edge: 1rem;
 }
 
@@ -180,32 +184,152 @@
   }
 
   body {
+    display: grid;
+    min-height: 100dvh;
+    place-items: center;
+    padding: 12px;
     background: var(--page-canvas);
     color: var(--foreground);
     font-family: Inter, "Segoe UI", system-ui, sans-serif;
   }
 }
 
+.device-mockup {
+  position: relative;
+  width: calc(var(--device-width) + 24px);
+  padding: 10px;
+  border: 2px solid oklch(0.45 0.008 260);
+  border-radius: 54px;
+  background: oklch(0.14 0.006 260);
+  box-shadow:
+    0 0 0 1px oklch(0.2 0.006 260),
+    inset 0 0 0 2px oklch(0.3 0.006 260),
+    0 24px 48px -20px oklch(0.2 0.01 260 / 35%);
+}
+
+.device-screen {
+  position: relative;
+  width: 100%;
+  height: var(--device-height);
+  overflow: hidden;
+  border-radius: 42px;
+  background: var(--page-canvas);
+}
+
+.device-status-bar {
+  position: relative;
+  display: flex;
+  height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 22px 0;
+  color: oklch(0.16 0.005 260);
+  font-size: 12px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.device-notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  width: 138px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 0 0 18px 18px;
+  background: oklch(0.14 0.006 260);
+  transform: translateX(-50%);
+}
+
+.device-speaker {
+  width: 42px;
+  height: 4px;
+  border-radius: 4px;
+  background: oklch(0.29 0.005 260);
+}
+.device-camera {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: oklch(0.26 0.04 260);
+  box-shadow: inset 0 0 0 2px oklch(0.2 0.015 260);
+}
+.device-status-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.device-status-icons svg {
+  width: 14px;
+  height: 14px;
+}
+.device-status-icons svg:last-child {
+  width: 21px;
+}
+.device-home-area {
+  display: grid;
+  height: 26px;
+  place-items: center;
+  background: var(--page-canvas);
+}
+.device-home-area > span {
+  width: 124px;
+  height: 5px;
+  border-radius: 5px;
+  background: oklch(0.16 0.005 260);
+}
+.device-hardware {
+  pointer-events: none;
+}
+.device-hardware > span {
+  position: absolute;
+  width: 4px;
+  border-radius: 3px;
+  background: oklch(0.33 0.008 260);
+}
+.device-switch {
+  top: 96px;
+  left: -5px;
+  height: 24px;
+}
+.device-volume {
+  left: -5px;
+  height: 48px;
+}
+.device-volume-up {
+  top: 144px;
+}
+.device-volume-down {
+  top: 204px;
+}
+.device-power {
+  top: 166px;
+  right: -5px;
+  height: 72px;
+}
+
 .carton-app-frame,
 .login-screen {
   width: min(100%, var(--phone-width));
-  min-height: 100svh;
+  height: var(--app-height);
+  min-height: 0;
   margin-inline: auto;
   background: var(--page-canvas);
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 0 36px oklch(0.2 0.035 140 / 9%);
 }
 
 .carton-app-frame {
   display: flex;
-  height: 100dvh;
+  overflow: hidden;
   flex-direction: column;
 }
 
 .login-screen {
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
 }
 
 .app-loading {
@@ -1327,6 +1451,57 @@
   overflow-wrap: anywhere;
 }
 
+.barcode-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.barcode-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 0.6rem;
+  padding-block: 0.45rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.barcode-facts dd {
+  margin: 0;
+  color: var(--foreground);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.barcode-facts .barcode-quantity-note {
+  display: block;
+  border: 0;
+}
+
+.barcode-quantity-note dd {
+  margin-top: 0.25rem;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.barcode-metadata-form {
+  margin-block: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.barcode-metadata-form summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.barcode-metadata-form p {
+  margin-block: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
 .tag-time {
   margin-top: 0.08rem;
 }
@@ -1588,9 +1763,9 @@
 .transaction-dialog,
 .confirmation-dialog {
   top: auto;
-  bottom: 0;
-  width: min(100%, var(--phone-width));
-  max-height: 92dvh;
+  bottom: calc((100dvh - var(--device-height)) / 2 + 26px);
+  width: var(--device-width);
+  max-height: calc(var(--app-height) - 1.5rem);
   overflow-y: auto;
   padding: 1.15rem var(--edge) max(1.15rem, env(safe-area-inset-bottom));
   border-radius: 1.3rem 1.3rem 0 0;
@@ -1834,8 +2009,19 @@ input[type="checkbox"] {
   min-width: 0;
 }
 .assignment-dialog {
-  max-height: 85dvh;
+  width: calc(var(--device-width) - 2rem);
+  max-height: calc(var(--app-height) - 2rem);
   overflow-y: auto;
+}
+
+body:has(.device-mockup) .app-dialog-overlay {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: var(--device-width);
+  height: var(--device-height);
+  border-radius: 42px;
+  transform: translate(-50%, -50%);
 }
 .assignment-field {
   display: grid;

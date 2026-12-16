@@ -12,6 +12,8 @@ Each carton must have a unique barcode. Repeated reads of the same code count on
 
 After stopping, select individual cartons or all cartons across pages and assign SKU and production line in the modal. History also supports selecting multiple transactions to assign every carton in those transactions. Assignments can be updated in transaction details and are saved on this device. SKU and line are entered manually until a catalog is connected.
 
+Each barcode detail shows No. Mat SAP, Description, No. SKU SAP, Recipient Name, Lot. No, Batch Vendor, Quantity Used, and Quantity Scan. The assignment modal can apply product metadata to selected cartons; blank metadata fields keep existing values. Quantity Scan is recorded automatically as one per unique carton barcode. Quantity Used remains pending until machine output is supplied; `applyMachineOutput` is the adapter boundary for matching machine quantities to carton barcodes. The machine endpoint, transport, and quantity units are not configured yet.
+
 ## Build with Lovable
 
 Continue developing this project in the [Lovable editor](https://lovable.dev/projects/c5e117ec-bc12-4852-ab4a-6f3c9e828336).

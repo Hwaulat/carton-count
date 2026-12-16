@@ -10,11 +10,21 @@ export const DEMO_OPERATOR = {
 
 export const TRANSACTIONS_STORAGE_KEY = "carton-count.transactions.v1";
 
-export interface ScanTag {
+export interface BarcodeDetails {
+  materialSap?: string;
+  description?: string;
+  recipientName?: string;
+  lotNo?: string;
+  batchVendor?: string;
+}
+
+export interface ScanTag extends BarcodeDetails {
   tagId: string;
   firstSeenAt: string;
   sku?: string;
   productionLine?: string;
+  quantityUsed?: number;
+  quantityScan?: number;
 }
 
 export interface ScanSession {
@@ -103,7 +113,7 @@ export function recordTagRead(
   return {
     ...session,
     readCount,
-    tags: [...session.tags, { tagId, firstSeenAt }],
+    tags: [...session.tags, { tagId, firstSeenAt, quantityScan: 1 }],
   };
 }
 
@@ -155,7 +165,13 @@ function isStoredTransaction(value: unknown): value is ScanTransaction {
         typeof tag.tagId === "string" &&
         typeof tag.firstSeenAt === "string" &&
         (tag.sku === undefined || typeof tag.sku === "string") &&
-        (tag.productionLine === undefined || typeof tag.productionLine === "string"),
+        (tag.productionLine === undefined || typeof tag.productionLine === "string") &&
+        [tag.materialSap, tag.description, tag.recipientName, tag.lotNo, tag.batchVendor].every(
+          (field) => field === undefined || typeof field === "string",
+        ) &&
+        (tag.quantityUsed === undefined ||
+          (Number.isFinite(tag.quantityUsed) && tag.quantityUsed >= 0)) &&
+        (tag.quantityScan === undefined || tag.quantityScan === 1),
     ) &&
     transaction.totalUniqueTags === transaction.tags.length
   );
@@ -168,9 +184,36 @@ export function recordBarcodeBatch(session: ScanSession, barcodes: string[], sca
   );
 }
 
-export function assignCartons(tags: ScanTag[], ids: string[], sku: string, productionLine: string) {
+export function assignCartons(
+  tags: ScanTag[],
+  ids: string[],
+  sku: string,
+  productionLine: string,
+  details: BarcodeDetails = {},
+) {
   const selected = new Set(ids);
-  return tags.map((tag) => (selected.has(tag.tagId) ? { ...tag, sku, productionLine } : tag));
+  return tags.map((tag) =>
+    selected.has(tag.tagId) ? { ...tag, ...details, sku, productionLine } : tag,
+  );
+}
+
+// Adapter boundary: the machine integration must match output to a unique carton barcode.
+// Quantity Used never derives from camera reads or manual assignment fields.
+export function applyMachineOutput(
+  tags: ScanTag[],
+  output: { barcode: string; quantityUsed: number }[],
+): ScanTag[] {
+  const quantities = new Map(
+    output.map((item) => {
+      if (!item.barcode.trim() || !Number.isFinite(item.quantityUsed) || item.quantityUsed < 0) {
+        throw new Error("Machine output requires a barcode and a non-negative quantity.");
+      }
+      return [item.barcode.trim(), item.quantityUsed] as const;
+    }),
+  );
+  return tags.map((tag) =>
+    quantities.has(tag.tagId) ? { ...tag, quantityUsed: quantities.get(tag.tagId)! } : tag,
+  );
 }
 
 export function updateSavedAssignments(
@@ -179,6 +222,7 @@ export function updateSavedAssignments(
   cartonIds: string[] | null,
   sku: string,
   productionLine: string,
+  details: BarcodeDetails = {},
 ) {
   const updated = readSavedTransactions(storage).map((transaction) =>
     transactionIds.includes(transaction.transactionId)
@@ -189,6 +233,7 @@ export function updateSavedAssignments(
             cartonIds ?? transaction.tags.map((tag) => tag.tagId),
             sku,
             productionLine,
+            details,
           ),
         }
       : transaction,

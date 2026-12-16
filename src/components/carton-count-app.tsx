@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Boxes,
+  BatteryFull,
   CalendarDays,
   Camera,
   CameraOff,
@@ -24,10 +25,12 @@ import {
   ScanLine,
   Search,
   ShieldCheck,
+  Signal,
   Square,
   Tag,
   UserRound,
   X,
+  Wifi,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -60,6 +63,8 @@ import {
   resumeScanSession,
   saveScanTransaction,
   stopScanSession,
+  type BarcodeDetails,
+  type ScanTag,
   type ScanSession,
   type ScanTransaction,
 } from "@/lib/carton-scan";
@@ -358,14 +363,16 @@ function AssignmentDialog({
   onOpenChange: (open: boolean) => void;
   count: number;
   noun: string;
-  onApply: (sku: string, line: string) => void;
+  onApply: (sku: string, line: string, details?: BarcodeDetails) => void;
 }) {
   const [sku, setSku] = useState("");
+  const [details, setDetails] = useState<BarcodeDetails>({});
   const [line, setLine] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (open) {
       setSku("");
+      setDetails({});
       setLine("");
       setError("");
     }
@@ -386,7 +393,15 @@ function AssignmentDialog({
             event.preventDefault();
             if (!sku.trim() || !/^[1-9]\d*$/.test(line) || !count) return;
             try {
-              onApply(sku.trim(), line);
+              onApply(
+                sku.trim(),
+                line,
+                Object.fromEntries(
+                  Object.entries(details)
+                    .filter(([, value]) => value.trim())
+                    .map(([key, value]) => [key, value.trim()]),
+                ),
+              );
               onOpenChange(false);
             } catch {
               setError("Unable to save assignments on this device. Please retry.");
@@ -394,14 +409,14 @@ function AssignmentDialog({
           }}
         >
           <label className="assignment-field">
-            SKU
+            No. SKU SAP
             <Input
               autoFocus
               required
               maxLength={100}
               value={sku}
               onChange={(event) => setSku(event.target.value)}
-              placeholder="Enter SKU, e.g. WATER-600"
+              placeholder="Enter SAP SKU number"
             />
           </label>
           <label className="assignment-field">
@@ -415,6 +430,40 @@ function AssignmentDialog({
               placeholder="Enter line number, e.g. 1"
             />
           </label>
+          <details className="barcode-metadata-form">
+            <summary>Barcode information</summary>
+            <p>Blank fields keep existing values. Filled fields apply to every selected carton.</p>
+            {(
+              [
+                ["materialSap", "No. Mat SAP"],
+                ["description", "Description"],
+                ["recipientName", "Recipient Name"],
+                ["lotNo", "Lot. No"],
+                ["batchVendor", "Batch Vendor"],
+              ] as const
+            ).map(([field, label]) => (
+              <label className="assignment-field" key={field}>
+                {label}
+                <Input
+                  maxLength={200}
+                  value={details[field] ?? ""}
+                  placeholder={label}
+                  onChange={(event) =>
+                    setDetails((current) => {
+                      const next = { ...current };
+                      if (event.target.value) next[field] = event.target.value;
+                      else delete next[field];
+                      return next;
+                    })
+                  }
+                />
+              </label>
+            ))}
+            <p>
+              Quantity Used is supplied by machine output. Quantity Scan is calculated from scanned
+              cartons.
+            </p>
+          </details>
           {error ? (
             <p className="form-error" role="alert">
               {error}
@@ -492,7 +541,8 @@ function TagRows({
   tags: ScanSession["tags"];
   className?: string;
   label?: string;
-  onAssign?: ((ids: string[], sku: string, line: string) => void) | undefined;
+  onAssign?:
+    ((ids: string[], sku: string, line: string, details?: BarcodeDetails) => void) | undefined;
 }) {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -529,8 +579,8 @@ function TagRows({
         onOpenChange={setAssignOpen}
         count={selected.length}
         noun="cartons"
-        onApply={(sku, line) => {
-          onAssign?.(selected, sku, line);
+        onApply={(sku, line, details) => {
+          onAssign?.(selected, sku, line, details);
           setSelected([]);
         }}
       />
@@ -562,7 +612,8 @@ function TagRows({
                   <strong className="tag-id">{tag.tagId}</strong>
                   <span aria-hidden="true">—</span>
                   <span className="tag-product-name">
-                    {tag.sku ||
+                    {tag.description ||
+                      tag.sku ||
                       (/^TAG\d+$/.test(tag.tagId)
                         ? getDemoProductDetails(tag.tagId).product
                         : "Unassigned SKU")}
@@ -571,15 +622,7 @@ function TagRows({
                 <ChevronDown className="carton-card-chevron" aria-hidden="true" />
               </summary>
               <div className="carton-card-details">
-                <TagProductDetails tagId={tag.tagId} />
-                <span className="tag-product-details">
-                  <span>SKU</span>
-                  <strong>{tag.sku || "Not assigned"}</strong>
-                  <span>Production line</span>
-                  <strong>
-                    {tag.productionLine ? `Line ${tag.productionLine}` : "Not assigned"}
-                  </strong>
-                </span>
+                <TagProductDetails tag={tag} />
                 <span className="tag-time">Scanned {formatDateTime(tag.firstSeenAt)}</span>
               </div>
             </details>
@@ -615,16 +658,36 @@ function TagRows({
   );
 }
 
-function TagProductDetails({ tagId }: { tagId: string }) {
-  const details = getDemoProductDetails(tagId);
-
+function TagProductDetails({ tag }: { tag: ScanTag }) {
+  const demo = /^TAG\d+$/.test(tag.tagId) ? getDemoProductDetails(tag.tagId) : null;
+  const fields = [
+    ["No. Mat SAP", tag.materialSap || "Not recorded"],
+    ["Description", tag.description || demo?.product || "Not recorded"],
+    ["No. SKU SAP", tag.sku || "Not assigned"],
+    ["Recipient Name", tag.recipientName || "Not recorded"],
+    ["Lot. No", tag.lotNo || "Not recorded"],
+    ["Batch Vendor", tag.batchVendor || "Not recorded"],
+    [
+      "Quantity Used",
+      tag.quantityUsed === undefined ? "Awaiting machine output" : String(tag.quantityUsed),
+    ],
+    ["Quantity Scan", String(tag.quantityScan ?? 1)],
+    ["Production line", tag.productionLine ? `Line ${tag.productionLine}` : "Not assigned"],
+    ["Carton size", demo?.cartonSize || "Not recorded"],
+  ];
   return (
-    <span className="tag-product-details">
-      <span>Carton size</span>
-      <strong>{/^TAG\d+$/.test(tagId) ? details.cartonSize : "Not recorded"}</strong>
-      <span>Quantity</span>
-      <strong>{details.quantity}</strong>
-    </span>
+    <dl className="tag-product-details barcode-facts">
+      {fields.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+      <div className="barcode-quantity-note">
+        <dt>Quantity source</dt>
+        <dd>Used: machine output · Scan: unique carton barcodes</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -879,7 +942,7 @@ function ScanScreen({
   onAssign,
 }: {
   onBarcodes: (codes: string[]) => void;
-  onAssign: (ids: string[], sku: string, line: string) => void;
+  onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
   session: ScanSession | null;
   latestTransaction: ScanTransaction | null;
   lastReadEvent: LastReadEvent;
@@ -1159,7 +1222,7 @@ function HistoryScreen({
   onOpenTransaction,
   onAssign,
 }: {
-  onAssign: (ids: string[], sku: string, line: string) => void;
+  onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
   transactions: ScanTransaction[];
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
@@ -1244,8 +1307,8 @@ function HistoryScreen({
         onOpenChange={setAssignOpen}
         count={visibleSelected.length}
         noun="transactions"
-        onApply={(sku, line) => {
-          onAssign(visibleSelected, sku, line);
+        onApply={(sku, line, details) => {
+          onAssign(visibleSelected, sku, line, details);
           setSelected([]);
         }}
       />
@@ -1379,7 +1442,7 @@ function TransactionDetails({
   onAssign,
 }: {
   transaction: ScanTransaction;
-  onAssign: (ids: string[], sku: string, line: string) => void;
+  onAssign: (ids: string[], sku: string, line: string, details?: BarcodeDetails) => void;
 }) {
   return (
     <div className="transaction-details">
@@ -1451,6 +1514,37 @@ function TransactionDetails({
 }
 
 export function CartonCountApp() {
+  return (
+    <div className="device-mockup">
+      <div className="device-hardware" aria-hidden="true">
+        <span className="device-switch" />
+        <span className="device-volume device-volume-up" />
+        <span className="device-volume device-volume-down" />
+        <span className="device-power" />
+      </div>
+      <div className="device-screen">
+        <div className="device-status-bar" aria-hidden="true">
+          <span>9:41</span>
+          <div className="device-notch">
+            <span className="device-speaker" />
+            <span className="device-camera" />
+          </div>
+          <div className="device-status-icons">
+            <Signal />
+            <Wifi />
+            <BatteryFull />
+          </div>
+        </div>
+        <CartonCountContent />
+        <div className="device-home-area" aria-hidden="true">
+          <span />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CartonCountContent() {
   const [hydrated, setHydrated] = useState(false);
   const [operator, setOperator] = useState<Operator | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("scan");
@@ -1499,6 +1593,7 @@ export function CartonCountApp() {
     cartonIds: string[] | null,
     sku: string,
     line: string,
+    details?: BarcodeDetails,
   ) {
     const updated = updateSavedAssignments(
       window.localStorage,
@@ -1506,6 +1601,7 @@ export function CartonCountApp() {
       cartonIds,
       sku,
       line,
+      details,
     );
     setTransactions(updated);
     setSelectedTransaction((current) =>
@@ -1694,10 +1790,10 @@ export function CartonCountApp() {
           <ScanScreen
             session={scanSession}
             onBarcodes={captureBarcodes}
-            onAssign={(ids, sku, line) =>
+            onAssign={(ids, sku, line, details) =>
               setScanSession((current) =>
                 current?.status === "review"
-                  ? { ...current, tags: assignCartons(current.tags, ids, sku, line) }
+                  ? { ...current, tags: assignCartons(current.tags, ids, sku, line, details) }
                   : current,
               )
             }
@@ -1719,7 +1815,7 @@ export function CartonCountApp() {
           />
         ) : activeTab === "history" ? (
           <HistoryScreen
-            onAssign={(ids, sku, line) => persistAssignment(ids, null, sku, line)}
+            onAssign={(ids, sku, line, details) => persistAssignment(ids, null, sku, line, details)}
             transactions={visibleTransactions}
             onOpenTransaction={setSelectedTransaction}
           />
@@ -1893,8 +1989,8 @@ export function CartonCountApp() {
               </DialogHeader>
               <TransactionDetails
                 transaction={selectedTransaction}
-                onAssign={(ids, sku, line) =>
-                  persistAssignment([selectedTransaction.transactionId], ids, sku, line)
+                onAssign={(ids, sku, line, details) =>
+                  persistAssignment([selectedTransaction.transactionId], ids, sku, line, details)
                 }
               />
             </>
