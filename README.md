@@ -4,6 +4,14 @@ buatkan saya aplikasi mobile berdasarkan dokumen .md yang saya berikan, untuk re
 
 This project was built with [Lovable](https://lovable.dev).
 
+## Barcode scanning
+
+Choose an area and conveyor, then start a scan. The camera captures all detected barcodes in each frame using the browser's BarcodeDetector API. Camera decoding requires a supported browser and HTTPS (or localhost); the app shows a fallback message when decoding is unavailable. Barcode input accepts multiple codes, and Load demo batch adds 12 sample cartons explicitly.
+
+Each carton must have a unique barcode. Repeated reads of the same code count once within a session; product barcodes shared by multiple cartons cannot identify individual cartons.
+
+After stopping, select individual cartons or all cartons across pages and assign SKU and production line in the modal. History also supports selecting multiple transactions to assign every carton in those transactions. Assignments can be updated in transaction details and are saved on this device. SKU and line are entered manually until a catalog is connected.
+
 ## Build with Lovable
 
 Continue developing this project in the [Lovable editor](https://lovable.dev/projects/c5e117ec-bc12-4852-ab4a-6f3c9e828336).

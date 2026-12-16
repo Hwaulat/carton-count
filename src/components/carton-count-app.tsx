@@ -19,7 +19,7 @@ import {
   EyeOff,
   History,
   LogOut,
-  Radio,
+  Barcode,
   RotateCcw,
   ScanLine,
   Search,
@@ -54,7 +54,9 @@ import {
   DEMO_OPERATOR,
   isDemoLoginValid,
   readSavedTransactions,
-  recordTagRead,
+  recordBarcodeBatch,
+  assignCartons,
+  updateSavedAssignments,
   resumeScanSession,
   saveScanTransaction,
   stopScanSession,
@@ -72,23 +74,6 @@ type Confirmation =
 const AUTH_STORAGE_KEY = "carton-count.session.v1";
 const SCAN_AREAS = ["Area A", "Area B", "Area C"] as const;
 const SCAN_CONVEYORS = ["Conveyor 1", "Conveyor 2", "Conveyor 3"] as const;
-const SIMULATOR_READS = [
-  "TAG001",
-  "TAG002",
-  "TAG001",
-  "TAG003",
-  "TAG004",
-  "TAG002",
-  "TAG005",
-  "TAG006",
-  "TAG004",
-  "TAG007",
-  "TAG008",
-  "TAG006",
-  "TAG009",
-  "TAG010",
-  "TAG008",
-];
 
 const DEMO_PRODUCT_DETAILS = [
   {
@@ -170,7 +155,7 @@ function AppWordmark() {
       </div>
       <div className="brand-lockup">
         <span className="brand-name">Carton Count</span>
-        <span className="brand-subtitle">RFID operations</span>
+        <span className="brand-subtitle">Barcode operations</span>
       </div>
     </div>
   );
@@ -210,7 +195,7 @@ function LoginScreen({ onLogin }: { onLogin: (nik: string, password: string) => 
       <header className="login-header">
         <AppWordmark />
         <span className="mode-pill">
-          <span className="mode-dot" /> Demo mode
+          <span className="mode-dot" /> Local mode
         </span>
       </header>
 
@@ -219,14 +204,14 @@ function LoginScreen({ onLogin }: { onLogin: (nik: string, password: string) => 
           <CartonArtwork />
           <div className="login-hero-copy">
             <span className="hero-kicker">
-              <Radio size={16} /> RFID carton scanner
+              <Barcode size={16} /> Batch barcode scanner
             </span>
             <h2>
               Scan cartons.
               <br />
-              <em>Count tags.</em>
+              <em>Count cartons.</em>
             </h2>
-            <p>Capture RFID tags and review your scan history.</p>
+            <p>Capture multiple carton barcodes and review your scan history.</p>
           </div>
         </section>
         <section className="login-main" aria-labelledby="login-title">
@@ -324,16 +309,194 @@ function LoginScreen({ onLogin }: { onLogin: (nik: string, password: string) => 
 
 const CARTONS_PER_PAGE = 10;
 
+function SelectionToolbar({
+  ids,
+  selected,
+  onSelect,
+  onAssign,
+  noun,
+}: {
+  ids: string[];
+  selected: string[];
+  onSelect: (ids: string[]) => void;
+  onAssign: () => void;
+  noun: string;
+}) {
+  const checkbox = useRef<HTMLInputElement>(null);
+  const all = ids.length > 0 && ids.every((id) => selected.includes(id));
+  useEffect(() => {
+    if (checkbox.current) checkbox.current.indeterminate = selected.length > 0 && !all;
+  }, [all, selected.length]);
+  return (
+    <div className="selection-toolbar">
+      <label>
+        <input
+          ref={checkbox}
+          type="checkbox"
+          checked={all}
+          disabled={!ids.length}
+          onChange={() => onSelect(all ? [] : ids)}
+        />{" "}
+        Select all {noun}
+      </label>
+      <span aria-live="polite">{selected.length} selected</span>
+      <Button size="sm" disabled={!selected.length} onClick={onAssign}>
+        Assign SKU & line
+      </Button>
+    </div>
+  );
+}
+
+function AssignmentDialog({
+  open,
+  onOpenChange,
+  count,
+  noun,
+  onApply,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  count: number;
+  noun: string;
+  onApply: (sku: string, line: string) => void;
+}) {
+  const [sku, setSku] = useState("");
+  const [line, setLine] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (open) {
+      setSku("");
+      setLine("");
+      setError("");
+    }
+  }, [open]);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="assignment-dialog">
+        <DialogHeader>
+          <DialogTitle>Assign SKU & production line</DialogTitle>
+          <DialogDescription>
+            Apply to {count} selected {noun}
+            {noun === "transactions" ? " (all cartons in each transaction)" : " across all pages"}.
+            Existing assignments will be replaced.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!sku.trim() || !/^[1-9]\d*$/.test(line) || !count) return;
+            try {
+              onApply(sku.trim(), line);
+              onOpenChange(false);
+            } catch {
+              setError("Unable to save assignments on this device. Please retry.");
+            }
+          }}
+        >
+          <label className="assignment-field">
+            SKU
+            <Input
+              autoFocus
+              required
+              maxLength={100}
+              value={sku}
+              onChange={(event) => setSku(event.target.value)}
+              placeholder="Enter SKU, e.g. WATER-600"
+            />
+          </label>
+          <label className="assignment-field">
+            Production line
+            <Input
+              required
+              inputMode="numeric"
+              pattern="[1-9][0-9]*"
+              value={line}
+              onChange={(event) => setLine(event.target.value)}
+              placeholder="Enter line number, e.g. 1"
+            />
+          </label>
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!sku.trim() || !/^[1-9]\d*$/.test(line) || !count}>
+              Apply assignment
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BarcodeInput({ onBarcodes }: { onBarcodes: (codes: string[]) => void }) {
+  const [value, setValue] = useState("");
+  const [message, setMessage] = useState("");
+  return (
+    <section className="barcode-input-panel">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const codes = value.split(/[\s,;]+/).filter(Boolean);
+          if (!codes.length) return;
+          onBarcodes(codes);
+          setValue("");
+          setMessage(`${codes.length} barcode reads submitted.`);
+        }}
+      >
+        <label htmlFor="barcode-batch">Barcode input</label>
+        <p>
+          Use a barcode reader, or paste multiple carton barcodes separated by new lines or commas.
+          Use a unique carton code for each carton.
+        </p>
+        <textarea
+          id="barcode-batch"
+          rows={3}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={"CTN0001\nCTN0002\nCTN0003"}
+        />
+        <Button type="submit" disabled={!value.trim()} size="sm">
+          Add barcodes
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            onBarcodes(
+              Array.from({ length: 12 }, (_, index) => `TAG${String(index + 1).padStart(3, "0")}`),
+            );
+            setMessage("Demo batch of 12 carton barcodes submitted.");
+          }}
+        >
+          Load demo batch
+        </Button>
+        <p role="status">{message}</p>
+      </form>
+    </section>
+  );
+}
+
 function TagRows({
   tags,
   className = "tag-list",
   label = "Scanned cartons",
+  onAssign,
 }: {
   tags: ScanSession["tags"];
   className?: string;
   label?: string;
+  onAssign?: ((ids: string[], sku: string, line: string) => void) | undefined;
 }) {
   const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [assignOpen, setAssignOpen] = useState(false);
   const pageCount = Math.ceil(tags.length / CARTONS_PER_PAGE);
   const visibleTags = tags.slice(page * CARTONS_PER_PAGE, (page + 1) * CARTONS_PER_PAGE);
 
@@ -345,32 +508,82 @@ function TagRows({
     return (
       <div className="tag-empty">
         <Tag className="h-5 w-5" />
-        <span>No tags captured yet</span>
+        <span>No barcodes captured yet</span>
       </div>
     );
   }
 
   return (
     <>
+      {onAssign ? (
+        <SelectionToolbar
+          ids={tags.map((tag) => tag.tagId)}
+          selected={selected}
+          onSelect={setSelected}
+          onAssign={() => setAssignOpen(true)}
+          noun="cartons"
+        />
+      ) : null}
+      <AssignmentDialog
+        open={assignOpen}
+        onOpenChange={setAssignOpen}
+        count={selected.length}
+        noun="cartons"
+        onApply={(sku, line) => {
+          onAssign?.(selected, sku, line);
+          setSelected([]);
+        }}
+      />
       <div className={className} role="list" aria-label={label}>
         {visibleTags.map((tag, index) => (
-          <details className="carton-card" role="listitem" key={`${tag.tagId}-${tag.firstSeenAt}`}>
-            <summary className="carton-card-summary">
-              <span className="tag-index">
-                {String(page * CARTONS_PER_PAGE + index + 1).padStart(2, "0")}
-              </span>
-              <span className="tag-product-heading">
-                <strong className="tag-id">{tag.tagId}</strong>
-                <span aria-hidden="true">—</span>
-                <span className="tag-product-name">{getDemoProductDetails(tag.tagId).product}</span>
-              </span>
-              <ChevronDown className="carton-card-chevron" aria-hidden="true" />
-            </summary>
-            <div className="carton-card-details">
-              <TagProductDetails tagId={tag.tagId} />
-              <span className="tag-time">Scanned {formatDateTime(tag.firstSeenAt)}</span>
-            </div>
-          </details>
+          <div className="selectable-carton" role="listitem" key={tag.tagId}>
+            {onAssign ? (
+              <label className="carton-select">
+                <input
+                  type="checkbox"
+                  aria-label={`Select carton ${tag.tagId}`}
+                  checked={selected.includes(tag.tagId)}
+                  onChange={(event) =>
+                    setSelected((current) =>
+                      event.target.checked
+                        ? [...current, tag.tagId]
+                        : current.filter((id) => id !== tag.tagId),
+                    )
+                  }
+                />
+              </label>
+            ) : null}
+            <details className="carton-card">
+              <summary className="carton-card-summary">
+                <span className="tag-index">
+                  {String(page * CARTONS_PER_PAGE + index + 1).padStart(2, "0")}
+                </span>
+                <span className="tag-product-heading">
+                  <strong className="tag-id">{tag.tagId}</strong>
+                  <span aria-hidden="true">—</span>
+                  <span className="tag-product-name">
+                    {tag.sku ||
+                      (/^TAG\d+$/.test(tag.tagId)
+                        ? getDemoProductDetails(tag.tagId).product
+                        : "Unassigned SKU")}
+                  </span>
+                </span>
+                <ChevronDown className="carton-card-chevron" aria-hidden="true" />
+              </summary>
+              <div className="carton-card-details">
+                <TagProductDetails tagId={tag.tagId} />
+                <span className="tag-product-details">
+                  <span>SKU</span>
+                  <strong>{tag.sku || "Not assigned"}</strong>
+                  <span>Production line</span>
+                  <strong>
+                    {tag.productionLine ? `Line ${tag.productionLine}` : "Not assigned"}
+                  </strong>
+                </span>
+                <span className="tag-time">Scanned {formatDateTime(tag.firstSeenAt)}</span>
+              </div>
+            </details>
+          </div>
         ))}
       </div>
       {pageCount > 1 ? (
@@ -408,7 +621,7 @@ function TagProductDetails({ tagId }: { tagId: string }) {
   return (
     <span className="tag-product-details">
       <span>Carton size</span>
-      <strong>{details.cartonSize}</strong>
+      <strong>{/^TAG\d+$/.test(tagId) ? details.cartonSize : "Not recorded"}</strong>
       <span>Quantity</span>
       <strong>{details.quantity}</strong>
     </span>
@@ -421,16 +634,65 @@ function CameraScannerViewport({
   lastReadEvent,
   cameraEnabled,
   onToggleCamera,
+  onBarcodes,
 }: {
   isScanning: boolean;
   isReviewing: boolean;
   lastReadEvent: LastReadEvent;
   cameraEnabled: boolean;
   onToggleCamera: () => void;
+  onBarcodes: (codes: string[]) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [cameraState, setCameraState] = useState<CameraState>("idle");
   const [retryToken, setRetryToken] = useState(0);
+  const [decoderState, setDecoderState] = useState<"ready" | "unsupported" | "error">("ready");
+  const readHandler = useRef(onBarcodes);
+  useEffect(() => {
+    readHandler.current = onBarcodes;
+  }, [onBarcodes]);
+  useEffect(() => {
+    if (!isScanning || cameraState !== "live") return;
+    type Detector = { detect: (video: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
+    const DetectorClass = (window as unknown as { BarcodeDetector?: new () => Detector })
+      .BarcodeDetector;
+    if (!DetectorClass) {
+      setDecoderState("unsupported");
+      return;
+    }
+    let cancelled = false;
+    let busy = false;
+    const seen = new Set<string>();
+    let detector: Detector;
+    try {
+      detector = new DetectorClass();
+      setDecoderState("ready");
+    } catch {
+      setDecoderState("unsupported");
+      return;
+    }
+    const timer = window.setInterval(async () => {
+      if (busy || !videoRef.current || videoRef.current.readyState < 2) return;
+      busy = true;
+      try {
+        const results = await detector.detect(videoRef.current);
+        if (cancelled) return;
+        const codes = [
+          ...new Set(results.map((result) => result.rawValue.trim()).filter(Boolean)),
+        ].filter((code) => !seen.has(code));
+        codes.forEach((code) => seen.add(code));
+        if (codes.length) readHandler.current(codes);
+      } catch {
+        if (!cancelled) setDecoderState("error");
+      } finally {
+        busy = false;
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isScanning, cameraState, retryToken]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -501,11 +763,11 @@ function CameraScannerViewport({
       : cameraState === "requesting"
         ? "STARTING CAMERA"
         : cameraState === "denied"
-          ? "CAMERA BLOCKED · SIMULATED FEED"
+          ? "CAMERA BLOCKED"
           : cameraState === "unavailable"
-            ? "NO CAMERA · SIMULATED FEED"
+            ? "NO CAMERA"
             : cameraState === "off"
-              ? "CAMERA OFF · SIMULATED FEED"
+              ? "CAMERA OFF"
               : isReviewing
                 ? "CAMERA PAUSED"
                 : "CAMERA STANDBY";
@@ -518,7 +780,7 @@ function CameraScannerViewport({
         autoPlay
         playsInline
         muted
-        aria-label="Simulated scanner camera preview"
+        aria-label="Batch barcode scanner camera"
       />
       <div className="camera-backdrop" aria-hidden="true">
         <div className="camera-grid" />
@@ -571,6 +833,13 @@ function CameraScannerViewport({
         </div>
       </div>
 
+      {cameraState === "live" && decoderState !== "ready" ? (
+        <p className="decoder-notice" role="status">
+          {decoderState === "unsupported"
+            ? "Camera barcode detection is unavailable in this browser. Use barcode input below or a supported mobile browser."
+            : "Barcode detection failed. Retry the camera or use barcode input below."}
+        </p>
+      ) : null}
       <div className="camera-hud-bottom">
         {isScanning && lastReadEvent ? (
           <span
@@ -583,9 +852,9 @@ function CameraScannerViewport({
         ) : (
           <span className="camera-hint-text">
             {isScanning
-              ? "Point camera at carton · simulated tag reads active"
+              ? "Keep multiple carton barcodes in view"
               : isReviewing
-                ? "Scan paused · review captured tags below"
+                ? "Scan paused · select cartons below"
                 : "Camera activates when scan starts"}
           </span>
         )}
@@ -606,7 +875,11 @@ function ScanScreen({
   onSave,
   onOpenHistory,
   onOpenTransaction,
+  onBarcodes,
+  onAssign,
 }: {
+  onBarcodes: (codes: string[]) => void;
+  onAssign: (ids: string[], sku: string, line: string) => void;
   session: ScanSession | null;
   latestTransaction: ScanTransaction | null;
   lastReadEvent: LastReadEvent;
@@ -630,10 +903,10 @@ function ScanScreen({
       <div className="screen-heading">
         <div>
           <h1>{latestTransaction && !session ? "Scan complete" : "Carton scan"}</h1>
-          <p>Capture, review, and save unique RFID tags.</p>
+          <p>Scan multiple barcodes together, then review and assign cartons.</p>
         </div>
         <span className="mode-pill">
-          <span className="mode-dot" /> Demo mode
+          <span className="mode-dot" /> Local mode
         </span>
       </div>
 
@@ -650,11 +923,6 @@ function ScanScreen({
                 {latestTransaction.totalUniqueTags === 1 ? "" : "s"} scanned
               </h2>
               <p className="success-transaction-id">{latestTransaction.transactionId}</p>
-              {latestTransaction.area && latestTransaction.conveyor ? (
-                <p className="success-location">
-                  {latestTransaction.area} · {latestTransaction.conveyor}
-                </p>
-              ) : null}
               {latestTransaction.area && latestTransaction.conveyor ? (
                 <p className="success-location">
                   {latestTransaction.area} · {latestTransaction.conveyor}
@@ -683,7 +951,7 @@ function ScanScreen({
                     <span>{isScanning ? "Scanning" : "Scan stopped"}</span>
                   </div>
                   <div className="scanner-source">
-                    <Radio size={15} /> {session.area} · {session.conveyor}
+                    <Barcode size={15} /> {session.area} · {session.conveyor}
                   </div>
                 </div>
 
@@ -694,6 +962,7 @@ function ScanScreen({
                     lastReadEvent={lastReadEvent}
                     cameraEnabled={cameraEnabled}
                     onToggleCamera={toggleCamera}
+                    onBarcodes={onBarcodes}
                   />
                   <div className="scanner-counter-strip" aria-live="polite">
                     <div className="counter-block-inline">
@@ -707,6 +976,7 @@ function ScanScreen({
                 </div>
               </section>
 
+              {isScanning ? <BarcodeInput onBarcodes={onBarcodes} /> : null}
               <section className="session-metrics" aria-label="Scan session totals">
                 <div>
                   <strong>{session.readCount}</strong>
@@ -754,7 +1024,10 @@ function ScanScreen({
 
               <div className="scan-caveat">
                 <AlertCircle className="h-4 w-4" />
-                <p>RFID reads are simulated. Each unique tag represents one scanned carton.</p>
+                <p>
+                  Keep all carton barcodes visible in the frame. Each unique carton barcode is
+                  counted once.
+                </p>
               </div>
 
               <section className="list-section scan-results-section">
@@ -768,7 +1041,11 @@ function ScanScreen({
                     {isScanning ? "LIVE" : "REVIEW"}
                   </span>
                 </div>
-                <TagRows key={session.sessionId} tags={session.tags} />
+                <TagRows
+                  key={session.sessionId}
+                  tags={session.tags}
+                  onAssign={isReviewing ? onAssign : undefined}
+                />
               </section>
             </>
           ) : (
@@ -777,7 +1054,7 @@ function ScanScreen({
                 <CartonArtwork />
                 <div className="scan-hero-top">
                   <span className="hero-kicker">
-                    <Radio size={16} /> RFID simulator
+                    <Barcode size={16} /> Batch barcode scan
                   </span>
                   <button
                     type="button"
@@ -801,7 +1078,10 @@ function ScanScreen({
               </section>
               <div className="scan-caveat">
                 <AlertCircle size={18} />
-                <p>RFID reads are simulated. Each unique tag represents one scanned carton.</p>
+                <p>
+                  Keep all carton barcodes visible in the frame. Each unique carton barcode is
+                  counted once.
+                </p>
               </div>
             </>
           )}
@@ -877,10 +1157,14 @@ function TransactionRow({
 function HistoryScreen({
   transactions,
   onOpenTransaction,
+  onAssign,
 }: {
+  onAssign: (ids: string[], sku: string, line: string) => void;
   transactions: ScanTransaction[];
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [assignOpen, setAssignOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const normalizedSearch = search.trim().toLowerCase();
@@ -888,11 +1172,18 @@ function HistoryScreen({
     const matchesText =
       normalizedSearch.length === 0 ||
       transaction.transactionId.toLowerCase().includes(normalizedSearch) ||
-      transaction.tags.some((tag) => tag.tagId.toLowerCase().includes(normalizedSearch));
+      transaction.tags.some(
+        (tag) =>
+          tag.tagId.toLowerCase().includes(normalizedSearch) ||
+          tag.sku?.toLowerCase().includes(normalizedSearch),
+      );
     const matchesDate = dateFilter.length === 0 || localDateKey(transaction.savedAt) === dateFilter;
     return matchesText && matchesDate;
   });
 
+  const visibleSelected = selected.filter((id) =>
+    filtered.some((item) => item.transactionId === id),
+  );
   return (
     <div className="screen-content history-screen">
       <div className="screen-heading">
@@ -911,8 +1202,8 @@ function HistoryScreen({
           <Search className="h-4 w-4" />
           <Input
             type="search"
-            aria-label="Search transaction ID or tag ID"
-            placeholder="Search ID or tag"
+            aria-label="Search transaction ID, barcode, or SKU"
+            placeholder="Search ID, barcode or SKU"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="filter-input"
@@ -941,6 +1232,23 @@ function HistoryScreen({
         </label>
       </div>
 
+      <SelectionToolbar
+        ids={filtered.map((item) => item.transactionId)}
+        selected={visibleSelected}
+        onSelect={setSelected}
+        onAssign={() => setAssignOpen(true)}
+        noun="transactions"
+      />
+      <AssignmentDialog
+        open={assignOpen}
+        onOpenChange={setAssignOpen}
+        count={visibleSelected.length}
+        noun="transactions"
+        onApply={(sku, line) => {
+          onAssign(visibleSelected, sku, line);
+          setSelected([]);
+        }}
+      />
       <div className="history-results-heading">
         <span>TRANSACTIONS</span>
         <span>
@@ -951,11 +1259,26 @@ function HistoryScreen({
       {filtered.length > 0 ? (
         <div className="transaction-list history-list">
           {filtered.map((transaction) => (
-            <TransactionRow
-              key={transaction.transactionId}
-              transaction={transaction}
-              onClick={() => onOpenTransaction(transaction)}
-            />
+            <div className="selectable-transaction" key={transaction.transactionId}>
+              <label className="carton-select">
+                <input
+                  type="checkbox"
+                  aria-label={`Select transaction ${transaction.transactionId}`}
+                  checked={selected.includes(transaction.transactionId)}
+                  onChange={(event) =>
+                    setSelected((current) =>
+                      event.target.checked
+                        ? [...current, transaction.transactionId]
+                        : current.filter((id) => id !== transaction.transactionId),
+                    )
+                  }
+                />
+              </label>
+              <TransactionRow
+                transaction={transaction}
+                onClick={() => onOpenTransaction(transaction)}
+              />
+            </div>
           ))}
         </div>
       ) : (
@@ -971,7 +1294,7 @@ function HistoryScreen({
           <p>
             {transactions.length === 0
               ? "Your saved scans will appear here."
-              : "Try another transaction ID, tag ID, or date."}
+              : "Try another transaction ID, barcode, SKU, or date."}
           </p>
           {transactions.length > 0 && (search || dateFilter) ? (
             <Button
@@ -1051,7 +1374,13 @@ function ProfileScreen({ operator, onLogout }: { operator: Operator; onLogout: (
   );
 }
 
-function TransactionDetails({ transaction }: { transaction: ScanTransaction }) {
+function TransactionDetails({
+  transaction,
+  onAssign,
+}: {
+  transaction: ScanTransaction;
+  onAssign: (ids: string[], sku: string, line: string) => void;
+}) {
   return (
     <div className="transaction-details">
       <div className="detail-summary">
@@ -1060,8 +1389,8 @@ function TransactionDetails({ transaction }: { transaction: ScanTransaction }) {
           <strong>{transaction.totalUniqueTags}</strong>
         </div>
         <span className="detail-source">
-          <Radio className="h-3.5 w-3.5" />
-          DEMO
+          <Barcode className="h-3.5 w-3.5" />
+          {transaction.sourceMode === "barcode" ? "BARCODE" : "LEGACY DEMO"}
         </span>
       </div>
 
@@ -1111,10 +1440,11 @@ function TransactionDetails({ transaction }: { transaction: ScanTransaction }) {
         tags={transaction.tags}
         className="detail-tag-list"
         label="Carton details"
+        onAssign={onAssign}
       />
       <p className="detail-readonly">
         <ShieldCheck className="h-3.5 w-3.5" />
-        Saved transaction · read only
+        Saved on this device · assignments can be updated
       </p>
     </div>
   );
@@ -1134,7 +1464,6 @@ export function CartonCountApp() {
   const [selectedTransaction, setSelectedTransaction] = useState<ScanTransaction | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [saveError, setSaveError] = useState("");
-  const simulatorCursor = useRef(0);
 
   useEffect(() => {
     try {
@@ -1157,25 +1486,39 @@ export function CartonCountApp() {
     setHydrated(true);
   }, []);
 
-  useEffect(() => {
-    if (scanSession?.status !== "scanning") return undefined;
-
-    const timer = window.setInterval(() => {
-      const tagId = SIMULATOR_READS[simulatorCursor.current % SIMULATOR_READS.length];
-      if (!tagId) return;
-      simulatorCursor.current += 1;
-      const firstSeenAt = new Date().toISOString();
-      setScanSession((current) => {
-        if (current?.status !== "scanning") return current;
-        const next = recordTagRead(current, tagId, firstSeenAt);
-        const kind = next.duplicateCount > current.duplicateCount ? "duplicate" : "unique";
-        setLastReadEvent({ tagId, kind });
-        return next;
-      });
-    }, 850);
-
-    return () => window.clearInterval(timer);
-  }, [scanSession?.sessionId, scanSession?.status]);
+  function captureBarcodes(codes: string[]) {
+    setScanSession((current) =>
+      current?.status === "scanning"
+        ? recordBarcodeBatch(current, codes, new Date().toISOString())
+        : current,
+    );
+    if (codes.length) setLastReadEvent({ tagId: codes.join(", "), kind: "unique" });
+  }
+  function persistAssignment(
+    transactionIds: string[],
+    cartonIds: string[] | null,
+    sku: string,
+    line: string,
+  ) {
+    const updated = updateSavedAssignments(
+      window.localStorage,
+      transactionIds,
+      cartonIds,
+      sku,
+      line,
+    );
+    setTransactions(updated);
+    setSelectedTransaction((current) =>
+      current
+        ? (updated.find((item) => item.transactionId === current.transactionId) ?? current)
+        : null,
+    );
+    setLatestTransaction((current) =>
+      current
+        ? (updated.find((item) => item.transactionId === current.transactionId) ?? current)
+        : null,
+    );
+  }
 
   const visibleTransactions = useMemo(
     () => transactions.filter((transaction) => transaction.operatorNik === operator?.nik),
@@ -1202,7 +1545,6 @@ export function CartonCountApp() {
   function startScan() {
     if (!selectedArea || !selectedConveyor) return;
 
-    simulatorCursor.current = 0;
     setLatestTransaction(null);
     setLastReadEvent(null);
     setScanSession(
@@ -1304,7 +1646,7 @@ export function CartonCountApp() {
 
   const confirmationDescription =
     confirmation?.kind === "save"
-      ? `Save ${scanSession?.tags.length ?? 0} unique tags as a read-only transaction on this device.`
+      ? `Save ${scanSession?.tags.length ?? 0} carton barcodes as a transaction on this device.`
       : confirmation?.kind === "cancel"
         ? "The unsaved scan results will be discarded. This cannot be undone."
         : confirmation?.kind === "logout"
@@ -1351,6 +1693,14 @@ export function CartonCountApp() {
         {activeTab === "scan" ? (
           <ScanScreen
             session={scanSession}
+            onBarcodes={captureBarcodes}
+            onAssign={(ids, sku, line) =>
+              setScanSession((current) =>
+                current?.status === "review"
+                  ? { ...current, tags: assignCartons(current.tags, ids, sku, line) }
+                  : current,
+              )
+            }
             latestTransaction={latestTransaction}
             lastReadEvent={lastReadEvent}
             transactions={visibleTransactions}
@@ -1369,6 +1719,7 @@ export function CartonCountApp() {
           />
         ) : activeTab === "history" ? (
           <HistoryScreen
+            onAssign={(ids, sku, line) => persistAssignment(ids, null, sku, line)}
             transactions={visibleTransactions}
             onOpenTransaction={setSelectedTransaction}
           />
@@ -1538,9 +1889,14 @@ export function CartonCountApp() {
                 <DialogTitle className="transaction-dialog-title">
                   {selectedTransaction.transactionId}
                 </DialogTitle>
-                <DialogDescription>Saved scan record · Demo source</DialogDescription>
+                <DialogDescription>Saved scan record · Barcode batch</DialogDescription>
               </DialogHeader>
-              <TransactionDetails transaction={selectedTransaction} />
+              <TransactionDetails
+                transaction={selectedTransaction}
+                onAssign={(ids, sku, line) =>
+                  persistAssignment([selectedTransaction.transactionId], ids, sku, line)
+                }
+              />
             </>
           ) : null}
         </DialogContent>

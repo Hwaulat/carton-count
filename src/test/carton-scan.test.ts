@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  assignCartons,
+  recordBarcodeBatch,
+  readSavedTransactions,
+  updateSavedAssignments,
   createScanSession,
   createScanTransaction,
   DEMO_CREDENTIALS,
@@ -27,8 +31,7 @@ function memoryStorage(): KeyValueStorage & { values: Map<string, string> } {
 function reviewedSession(sessionId = "SESSION-1") {
   const started = createScanSession(sessionId, "2026-12-05T04:00:00.000Z");
   const withTags = ["TAG001", "TAG002", "TAG001", "TAG003"].reduce(
-    (session, tagId, index) =>
-      recordTagRead(session, tagId, `2026-12-05T04:00:0${index}.000Z`),
+    (session, tagId, index) => recordTagRead(session, tagId, `2026-12-05T04:00:0${index}.000Z`),
     started,
   );
   return stopScanSession(withTags, "2026-12-05T04:01:00.000Z");
@@ -79,23 +82,21 @@ describe("Carton Count demo scan rules", () => {
   it("stores a complete unique-tag header and saves a session only once", () => {
     const storage = memoryStorage();
     const session = reviewedSession();
-    const transaction = createScanTransaction(
-      session,
-      "2026-12-05T04:02:00.000Z",
-      "TRX-UNIQUE-1",
-    );
+    const transaction = createScanTransaction(session, "2026-12-05T04:02:00.000Z", "TRX-UNIQUE-1");
     expect(transaction.operatorNik).toBe("000001");
     expect(transaction.sessionId).toBe("SESSION-1");
     expect(transaction.totalUniqueTags).toBe(3);
     expect(transaction.tags).toHaveLength(3);
-    expect(transaction.sourceMode).toBe("simulated");
+    expect(transaction.sourceMode).toBe("barcode");
 
     const firstSave = saveScanTransaction(storage, transaction);
     const duplicateSave = saveScanTransaction(storage, {
       ...transaction,
       transactionId: "TRX-RETRY",
     });
-    const stored = JSON.parse(storage.getItem(TRANSACTIONS_STORAGE_KEY) ?? "[]") as ScanTransaction[];
+    const stored = JSON.parse(
+      storage.getItem(TRANSACTIONS_STORAGE_KEY) ?? "[]",
+    ) as ScanTransaction[];
 
     expect(firstSave).toHaveLength(1);
     expect(duplicateSave).toEqual(firstSave);
@@ -120,5 +121,39 @@ describe("Carton Count demo scan rules", () => {
     expect(() =>
       createScanTransaction(activeWithTag, "2026-12-05T04:02:00.000Z", "TRX-ACTIVE"),
     ).toThrow();
+  });
+});
+describe("Batch barcode assignments", () => {
+  it("captures multiple codes, ignores repeat cartons, and stops accepting reads during review", () => {
+    const batch = recordBarcodeBatch(
+      createScanSession("batch", "2026-12-16T01:00:00Z"),
+      [" CTN1 ", "CTN2", "CTN1", ""],
+      "2026-12-16T01:00:01Z",
+    );
+    expect(batch.tags.map((tag) => tag.tagId)).toEqual(["CTN1", "CTN2"]);
+    expect(batch.duplicateCount).toBe(1);
+    expect(batch.invalidCount).toBe(1);
+    const review = stopScanSession(batch, "2026-12-16T01:01:00Z");
+    expect(recordBarcodeBatch(review, ["CTN3"], "2026-12-16T01:02:00Z")).toEqual(review);
+  });
+  it("persists selected carton assignments without changing other cartons or transactions", () => {
+    const storage = memoryStorage();
+    const first = createScanTransaction(reviewedSession("one"), "2026-12-16T01:00:00Z", "TRX1");
+    const second = createScanTransaction(reviewedSession("two"), "2026-12-16T01:00:00Z", "TRX2");
+    saveScanTransaction(storage, first);
+    saveScanTransaction(storage, second);
+    updateSavedAssignments(storage, ["TRX1"], ["TAG002"], "SKU-A", "2");
+    const loaded = readSavedTransactions(storage);
+    expect(
+      loaded.find((item) => item.transactionId === "TRX1")?.tags.map((tag) => tag.sku),
+    ).toEqual([undefined, "SKU-A", undefined]);
+    expect(loaded.find((item) => item.transactionId === "TRX2")).toEqual(second);
+    updateSavedAssignments(storage, ["TRX1", "TRX2"], null, "SKU-B", "3");
+    expect(
+      readSavedTransactions(storage).every((item) =>
+        item.tags.every((tag) => tag.sku === "SKU-B" && tag.productionLine === "3"),
+      ),
+    ).toBe(true);
+    expect(assignCartons(first.tags, [], "unused", "9")).toEqual(first.tags);
   });
 });

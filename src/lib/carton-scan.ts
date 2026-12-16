@@ -13,6 +13,8 @@ export const TRANSACTIONS_STORAGE_KEY = "carton-count.transactions.v1";
 export interface ScanTag {
   tagId: string;
   firstSeenAt: string;
+  sku?: string;
+  productionLine?: string;
 }
 
 export interface ScanSession {
@@ -20,7 +22,7 @@ export interface ScanSession {
   area: string;
   conveyor: string;
   status: "scanning" | "review";
-  sourceMode: "simulated";
+  sourceMode: "simulated" | "barcode";
   startedAt: string;
   stoppedAt: string | null;
   tags: ScanTag[];
@@ -36,7 +38,7 @@ export interface ScanTransaction {
   conveyor?: string;
   operatorNik: string;
   operatorName: string;
-  sourceMode: "simulated";
+  sourceMode: "simulated" | "barcode";
   startedAt: string;
   stoppedAt: string;
   savedAt: string;
@@ -64,7 +66,7 @@ export function createScanSession(
     area,
     conveyor,
     status: "scanning",
-    sourceMode: "simulated",
+    sourceMode: "barcode",
     startedAt,
     stoppedAt: null,
     tags: [],
@@ -141,7 +143,7 @@ function isStoredTransaction(value: unknown): value is ScanTransaction {
     typeof transaction.sessionId === "string" &&
     typeof transaction.operatorNik === "string" &&
     typeof transaction.operatorName === "string" &&
-    transaction.sourceMode === "simulated" &&
+    (transaction.sourceMode === "simulated" || transaction.sourceMode === "barcode") &&
     typeof transaction.startedAt === "string" &&
     typeof transaction.stoppedAt === "string" &&
     typeof transaction.savedAt === "string" &&
@@ -151,10 +153,48 @@ function isStoredTransaction(value: unknown): value is ScanTransaction {
         typeof tag === "object" &&
         tag !== null &&
         typeof tag.tagId === "string" &&
-        typeof tag.firstSeenAt === "string",
+        typeof tag.firstSeenAt === "string" &&
+        (tag.sku === undefined || typeof tag.sku === "string") &&
+        (tag.productionLine === undefined || typeof tag.productionLine === "string"),
     ) &&
     transaction.totalUniqueTags === transaction.tags.length
   );
+}
+
+export function recordBarcodeBatch(session: ScanSession, barcodes: string[], scannedAt: string) {
+  return barcodes.reduce(
+    (current, barcode) => recordTagRead(current, barcode.trim(), scannedAt),
+    session,
+  );
+}
+
+export function assignCartons(tags: ScanTag[], ids: string[], sku: string, productionLine: string) {
+  const selected = new Set(ids);
+  return tags.map((tag) => (selected.has(tag.tagId) ? { ...tag, sku, productionLine } : tag));
+}
+
+export function updateSavedAssignments(
+  storage: KeyValueStorage,
+  transactionIds: string[],
+  cartonIds: string[] | null,
+  sku: string,
+  productionLine: string,
+) {
+  const updated = readSavedTransactions(storage).map((transaction) =>
+    transactionIds.includes(transaction.transactionId)
+      ? {
+          ...transaction,
+          tags: assignCartons(
+            transaction.tags,
+            cartonIds ?? transaction.tags.map((tag) => tag.tagId),
+            sku,
+            productionLine,
+          ),
+        }
+      : transaction,
+  );
+  storage.setItem(TRANSACTIONS_STORAGE_KEY, JSON.stringify(updated));
+  return updated;
 }
 
 export function readSavedTransactions(storage: KeyValueStorage): ScanTransaction[] {

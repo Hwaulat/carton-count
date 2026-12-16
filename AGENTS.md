@@ -30,4 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project implementation decisions
-- Keep the MVP as a mobile-first TanStack Start web app with local demo sign-in, a replaceable scan-source boundary, and same-device transaction storage; this follows the PRD's local prototype scope without pretending browser code integrates a physical RFID reader.
+- Keep the MVP as a mobile-first TanStack Start app with local demo sign-in and same-device transaction storage. Scan multiple carton barcodes per camera frame where the browser supports BarcodeDetector, with explicit barcode input and demo batch alternatives. Cartons and saved transactions can receive SKU and production line assignments.

@@ -81,16 +81,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "Carton Count — RFID Carton Scanner" },
+      { title: "Carton Count — Batch Barcode Scanner" },
       {
         name: "description",
-        content: "A mobile-first RFID carton scanning demo for local operator workflows.",
+        content: "A mobile-first batch barcode scanning app for local operator workflows.",
       },
       { name: "author", content: "Carton Count" },
-      { property: "og:title", content: "Carton Count — RFID Carton Scanner" },
+      { property: "og:title", content: "Carton Count — Batch Barcode Scanner" },
       {
         property: "og:description",
-        content: "A mobile-first RFID carton scanning demo for local operator workflows.",
+        content: "A mobile-first batch barcode scanning app for local operator workflows.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
