@@ -21,7 +21,6 @@ import {
   History,
   LogOut,
   Barcode,
-  RotateCcw,
   ScanLine,
   Search,
   ShieldCheck,
@@ -60,7 +59,6 @@ import {
   recordBarcodeBatch,
   assignCartons,
   updateSavedAssignments,
-  resumeScanSession,
   saveScanTransaction,
   stopScanSession,
   type BarcodeDetails,
@@ -77,6 +75,7 @@ type Confirmation =
   { kind: "save" } | { kind: "cancel" } | { kind: "navigate"; tab: Tab } | { kind: "logout" };
 
 const AUTH_STORAGE_KEY = "carton-count.session.v1";
+const PRODUCTION_LINES = ["1", "2", "3"];
 const SCAN_AREAS = ["Area A", "Area B", "Area C"] as const;
 const SCAN_CONVEYORS = ["Conveyor 1", "Conveyor 2", "Conveyor 3"] as const;
 
@@ -366,13 +365,11 @@ function AssignmentDialog({
   onApply: (sku: string, line: string, details?: BarcodeDetails) => void;
 }) {
   const [sku, setSku] = useState("");
-  const [details, setDetails] = useState<BarcodeDetails>({});
   const [line, setLine] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (open) {
       setSku("");
-      setDetails({});
       setLine("");
       setError("");
     }
@@ -391,17 +388,9 @@ function AssignmentDialog({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!sku.trim() || !/^[1-9]\d*$/.test(line) || !count) return;
+            if (!sku.trim() || !PRODUCTION_LINES.includes(line) || !count) return;
             try {
-              onApply(
-                sku.trim(),
-                line,
-                Object.fromEntries(
-                  Object.entries(details)
-                    .filter(([, value]) => value.trim())
-                    .map(([key, value]) => [key, value.trim()]),
-                ),
-              );
+              onApply(sku.trim(), line);
               onOpenChange(false);
             } catch {
               setError("Unable to save assignments on this device. Please retry.");
@@ -419,51 +408,25 @@ function AssignmentDialog({
               placeholder="Enter SAP SKU number"
             />
           </label>
-          <label className="assignment-field">
+          <label className="assignment-field" htmlFor="production-line">
             Production line
-            <Input
+            <select
+              id="production-line"
               required
-              inputMode="numeric"
-              pattern="[1-9][0-9]*"
               value={line}
               onChange={(event) => setLine(event.target.value)}
-              placeholder="Enter line number, e.g. 1"
-            />
+              className="form-input production-line-select"
+            >
+              <option value="" disabled>
+                Choose production line
+              </option>
+              {PRODUCTION_LINES.map((value) => (
+                <option key={value} value={value}>
+                  Line {value}
+                </option>
+              ))}
+            </select>
           </label>
-          <details className="barcode-metadata-form">
-            <summary>Barcode information</summary>
-            <p>Blank fields keep existing values. Filled fields apply to every selected carton.</p>
-            {(
-              [
-                ["materialSap", "No. Mat SAP"],
-                ["description", "Description"],
-                ["recipientName", "Recipient Name"],
-                ["lotNo", "Lot. No"],
-                ["batchVendor", "Batch Vendor"],
-              ] as const
-            ).map(([field, label]) => (
-              <label className="assignment-field" key={field}>
-                {label}
-                <Input
-                  maxLength={200}
-                  value={details[field] ?? ""}
-                  placeholder={label}
-                  onChange={(event) =>
-                    setDetails((current) => {
-                      const next = { ...current };
-                      if (event.target.value) next[field] = event.target.value;
-                      else delete next[field];
-                      return next;
-                    })
-                  }
-                />
-              </label>
-            ))}
-            <p>
-              Quantity Used is supplied by machine output. Quantity Scan is calculated from scanned
-              cartons.
-            </p>
-          </details>
           {error ? (
             <p className="form-error" role="alert">
               {error}
@@ -473,7 +436,10 @@ function AssignmentDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!sku.trim() || !/^[1-9]\d*$/.test(line) || !count}>
+            <Button
+              type="submit"
+              disabled={!sku.trim() || !PRODUCTION_LINES.includes(line) || !count}
+            >
               Apply assignment
             </Button>
           </DialogFooter>
@@ -933,7 +899,6 @@ function ScanScreen({
   transactions,
   onStart,
   onStop,
-  onResume,
   onCancel,
   onSave,
   onOpenHistory,
@@ -949,7 +914,6 @@ function ScanScreen({
   transactions: ScanTransaction[];
   onStart: () => void;
   onStop: () => void;
-  onResume: () => void;
   onCancel: () => void;
   onSave: () => void;
   onOpenHistory: () => void;
@@ -985,7 +949,6 @@ function ScanScreen({
                 {latestTransaction.totalUniqueTags} carton
                 {latestTransaction.totalUniqueTags === 1 ? "" : "s"} scanned
               </h2>
-              <p className="success-transaction-id">{latestTransaction.transactionId}</p>
               {latestTransaction.area && latestTransaction.conveyor ? (
                 <p className="success-location">
                   {latestTransaction.area} · {latestTransaction.conveyor}
@@ -1069,9 +1032,6 @@ function ScanScreen({
                   <>
                     <Button variant="outline" className="secondary-action" onClick={onCancel}>
                       <X className="h-4 w-4" /> Cancel
-                    </Button>
-                    <Button variant="outline" className="secondary-action" onClick={onResume}>
-                      <RotateCcw className="h-4 w-4" /> Resume
                     </Button>
                     <Button
                       size="lg"
@@ -1196,12 +1156,17 @@ function TransactionRow({
   onClick: () => void;
 }) {
   return (
-    <Button variant="ghost" className="transaction-row" onClick={onClick}>
+    <Button
+      variant="ghost"
+      className="transaction-row"
+      aria-label={`View scan from ${formatDateTime(transaction.savedAt)}`}
+      onClick={onClick}
+    >
       <span className="transaction-row-icon">
         <Boxes className="h-4 w-4" />
       </span>
       <span className="transaction-row-main">
-        <strong>{transaction.transactionId}</strong>
+        <strong>{formatDateTime(transaction.savedAt)}</strong>
         <span>
           {transaction.area && transaction.conveyor
             ? `${transaction.area} · ${transaction.conveyor}`
@@ -1234,7 +1199,6 @@ function HistoryScreen({
   const filtered = transactions.filter((transaction) => {
     const matchesText =
       normalizedSearch.length === 0 ||
-      transaction.transactionId.toLowerCase().includes(normalizedSearch) ||
       transaction.tags.some(
         (tag) =>
           tag.tagId.toLowerCase().includes(normalizedSearch) ||
@@ -1265,8 +1229,8 @@ function HistoryScreen({
           <Search className="h-4 w-4" />
           <Input
             type="search"
-            aria-label="Search transaction ID, barcode, or SKU"
-            placeholder="Search ID, barcode or SKU"
+            aria-label="Search barcode or SKU"
+            placeholder="Search barcode or SKU"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="filter-input"
@@ -1326,7 +1290,7 @@ function HistoryScreen({
               <label className="carton-select">
                 <input
                   type="checkbox"
-                  aria-label={`Select transaction ${transaction.transactionId}`}
+                  aria-label={`Select scan from ${formatDateTime(transaction.savedAt)}`}
                   checked={selected.includes(transaction.transactionId)}
                   onChange={(event) =>
                     setSelected((current) =>
@@ -1357,7 +1321,7 @@ function HistoryScreen({
           <p>
             {transactions.length === 0
               ? "Your saved scans will appear here."
-              : "Try another transaction ID, barcode, SKU, or date."}
+              : "Try another barcode, SKU, or date."}
           </p>
           {transactions.length > 0 && (search || dateFilter) ? (
             <Button
@@ -1458,14 +1422,6 @@ function TransactionDetails({
       </div>
 
       <dl className="detail-facts">
-        <div>
-          <dt>Transaction ID</dt>
-          <dd className="detail-mono">{transaction.transactionId}</dd>
-        </div>
-        <div>
-          <dt>Session ID</dt>
-          <dd className="detail-mono">{transaction.sessionId}</dd>
-        </div>
         <div>
           <dt>Area</dt>
           <dd>{transaction.area || "Not recorded"}</dd>
@@ -1802,9 +1758,6 @@ function CartonCountContent() {
             transactions={visibleTransactions}
             onStart={openScanSetup}
             onStop={stopScan}
-            onResume={() =>
-              setScanSession((current) => (current ? resumeScanSession(current) : current))
-            }
             onCancel={askToCancel}
             onSave={() => {
               setSaveError("");
@@ -1982,9 +1935,7 @@ function CartonCountContent() {
             <>
               <DialogHeader className="transaction-dialog-header">
                 <span className="eyebrow">TRANSACTION DETAIL</span>
-                <DialogTitle className="transaction-dialog-title">
-                  {selectedTransaction.transactionId}
-                </DialogTitle>
+                <DialogTitle className="transaction-dialog-title">Scan details</DialogTitle>
                 <DialogDescription>Saved scan record · Barcode batch</DialogDescription>
               </DialogHeader>
               <TransactionDetails

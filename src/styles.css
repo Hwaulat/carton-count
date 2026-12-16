@@ -1483,25 +1483,6 @@
   color: var(--muted-foreground);
 }
 
-.barcode-metadata-form {
-  margin-block: 1rem;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
-
-.barcode-metadata-form summary {
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.barcode-metadata-form p {
-  margin-block: 0.75rem;
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-}
-
 .tag-time {
   margin-top: 0.08rem;
 }
@@ -2068,4 +2049,19 @@ body:has(.device-mockup) .app-dialog-overlay {
   border-radius: 10px;
   padding: 0.8rem;
   font-size: 0.75rem;
+}
+
+.production-line-select {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 16px;
+  cursor: pointer;
+}
+.production-line-select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }

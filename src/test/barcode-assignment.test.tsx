@@ -23,6 +23,14 @@ it("assigns saved transactions in a modal, then selects cartons across detail pa
     Array.from({ length: 12 }, (_, i) => `CTN${i + 1}`),
     timestamp,
   );
+  session.tags = session.tags.map((tag) => ({
+    ...tag,
+    materialSap: "MAT-001",
+    description: "Mineral Water 600 ml",
+    recipientName: "Warehouse A",
+    lotNo: "LOT-001",
+    batchVendor: "VENDOR-01",
+  }));
   const transaction = createScanTransaction(
     stopScanSession(session, timestamp),
     timestamp,
@@ -35,15 +43,11 @@ it("assigns saved transactions in a modal, then selects cartons across detail pa
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all transactions" }));
   fireEvent.click(screen.getByRole("button", { name: "Assign SKU & line" }));
   fireEvent.change(screen.getByLabelText("No. SKU SAP"), { target: { value: "WATER-600" } });
-  fireEvent.change(screen.getByLabelText("Production line"), { target: { value: "2" } });
-  fireEvent.click(screen.getByText("Barcode information"));
-  fireEvent.change(screen.getByLabelText("No. Mat SAP"), { target: { value: "MAT-001" } });
-  fireEvent.change(screen.getByLabelText("Description"), {
-    target: { value: "Mineral Water 600 ml" },
+  fireEvent.change(screen.getByRole("combobox", { name: "Production line" }), {
+    target: { value: "2" },
   });
-  fireEvent.change(screen.getByLabelText("Recipient Name"), { target: { value: "Warehouse A" } });
-  fireEvent.change(screen.getByLabelText("Lot. No"), { target: { value: "LOT-001" } });
-  fireEvent.change(screen.getByLabelText("Batch Vendor"), { target: { value: "VENDOR-01" } });
+  expect(screen.queryByText("Barcode information")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("No. Mat SAP")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Apply assignment" }));
   await waitFor(() =>
     expect(
@@ -61,7 +65,10 @@ it("assigns saved transactions in a modal, then selects cartons across detail pa
       ),
     ).toBe(true),
   );
-  fireEvent.click(screen.getByRole("button", { name: /TRX-BATCH/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^View scan from/ }));
+  expect(screen.queryByText("TRX-BATCH")).not.toBeInTheDocument();
+  expect(screen.queryByText("Transaction ID")).not.toBeInTheDocument();
+  expect(screen.queryByText("Session ID")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all cartons" }));
   expect(screen.getByText("12 selected")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));

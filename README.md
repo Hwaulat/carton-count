@@ -10,9 +10,9 @@ Choose an area and conveyor, then start a scan. The camera captures all detected
 
 Each carton must have a unique barcode. Repeated reads of the same code count once within a session; product barcodes shared by multiple cartons cannot identify individual cartons.
 
-After stopping, select individual cartons or all cartons across pages and assign SKU and production line in the modal. History also supports selecting multiple transactions to assign every carton in those transactions. Assignments can be updated in transaction details and are saved on this device. SKU and line are entered manually until a catalog is connected.
+After stopping, select individual cartons or all cartons across pages and assign SKU and production line in the modal. History also supports selecting multiple transactions to assign every carton in those transactions. Assignments can be updated in transaction details and are saved on this device. SKU is entered manually; production line is selected from the Line 1–3 dropdown. Transaction and session identifiers stay internal; the interface identifies saved scans by their date and location.
 
-Each barcode detail shows No. Mat SAP, Description, No. SKU SAP, Recipient Name, Lot. No, Batch Vendor, Quantity Used, and Quantity Scan. The assignment modal can apply product metadata to selected cartons; blank metadata fields keep existing values. Quantity Scan is recorded automatically as one per unique carton barcode. Quantity Used remains pending until machine output is supplied; `applyMachineOutput` is the adapter boundary for matching machine quantities to carton barcodes. The machine endpoint, transport, and quantity units are not configured yet.
+Each barcode detail shows No. Mat SAP, Description, No. SKU SAP, Recipient Name, Lot. No, Batch Vendor, Quantity Used, and Quantity Scan. The assignment modal contains only SAP SKU and production line. Existing barcode metadata is preserved when those assignments change. Quantity Scan is recorded automatically as one per unique carton barcode. Quantity Used remains pending until machine output is supplied; `applyMachineOutput` is the adapter boundary for matching machine quantities to carton barcodes. The machine endpoint, transport, and quantity units are not configured yet.
 
 ## Build with Lovable
 
