@@ -41,6 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -326,20 +327,14 @@ function SelectionToolbar({
   onAssign: () => void;
   noun: string;
 }) {
-  const checkbox = useRef<HTMLInputElement>(null);
   const all = ids.length > 0 && ids.every((id) => selected.includes(id));
-  useEffect(() => {
-    if (checkbox.current) checkbox.current.indeterminate = selected.length > 0 && !all;
-  }, [all, selected.length]);
   return (
     <div className="selection-toolbar">
       <label>
-        <input
-          ref={checkbox}
-          type="checkbox"
-          checked={all}
+        <Checkbox
+          checked={all ? true : selected.length > 0 ? "indeterminate" : false}
           disabled={!ids.length}
-          onChange={() => onSelect(all ? [] : ids)}
+          onCheckedChange={() => onSelect(all ? [] : ids)}
         />{" "}
         Select all {noun}
       </label>
@@ -555,13 +550,12 @@ function TagRows({
           <div className="selectable-carton" role="listitem" key={tag.tagId}>
             {onAssign ? (
               <label className="carton-select">
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label={`Select carton ${tag.tagId}`}
                   checked={selected.includes(tag.tagId)}
-                  onChange={(event) =>
+                  onCheckedChange={(checked) =>
                     setSelected((current) =>
-                      event.target.checked
+                      checked === true
                         ? [...current, tag.tagId]
                         : current.filter((id) => id !== tag.tagId),
                     )
@@ -1288,13 +1282,12 @@ function HistoryScreen({
           {filtered.map((transaction) => (
             <div className="selectable-transaction" key={transaction.transactionId}>
               <label className="carton-select">
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label={`Select scan from ${formatDateTime(transaction.savedAt)}`}
                   checked={selected.includes(transaction.transactionId)}
-                  onChange={(event) =>
+                  onCheckedChange={(checked) =>
                     setSelected((current) =>
-                      event.target.checked
+                      checked === true
                         ? [...current, transaction.transactionId]
                         : current.filter((id) => id !== transaction.transactionId),
                     )
