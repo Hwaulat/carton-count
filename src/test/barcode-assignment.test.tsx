@@ -160,3 +160,19 @@ it("keeps save disabled for an empty scan", async () => {
     screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
   ).not.toBeInTheDocument();
 }, 15000);
+it("adds one dummy tag per button click and requires separate assignments before saving", async () => {
+  await start();
+  const add = screen.getByRole("button", { name: "Add dummy data" });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  expect(screen.getByRole("button", { name: "Assign details for DUMMY001" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Assign details for DUMMY002" })).toBeInTheDocument();
+  expect(screen.getAllByText("Dummy")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Assign details for DUMMY001" }));
+  assign("DUMMY-SKU-A", "1", "DUMMY001");
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  assign("DUMMY-SKU-B", "2", "DUMMY002");
+  const transaction = await saveAndRead();
+  expect(transaction.tags.every((tag) => tag.isDummy)).toBe(true);
+  expect(transaction.tags.map((tag) => tag.sku)).toEqual(["DUMMY-SKU-A", "DUMMY-SKU-B"]);
+}, 15000);

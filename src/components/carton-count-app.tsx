@@ -19,6 +19,7 @@ import {
   EyeOff,
   History,
   LogOut,
+  Plus,
   Barcode,
   ScanLine,
   Search,
@@ -51,6 +52,7 @@ import {
 } from "@/components/ui/select";
 import {
   createScanSession,
+  addDummyBarcode,
   assignScanTag,
   isCartonAssigned,
   canSaveScan,
@@ -519,6 +521,7 @@ function TagRows({
                 </span>
                 <span className="tag-product-heading">
                   <strong className="tag-id">{tag.tagId}</strong>
+                  {tag.isDummy ? <span className="dummy-tag-badge">Dummy</span> : null}
                   <span aria-hidden="true">—</span>
                   <span className="tag-product-name">
                     {tag.description ||
@@ -868,7 +871,9 @@ function ScanScreen({
   onDelete,
   onEditTag,
   cameraPaused,
+  onAddDummy,
 }: {
+  onAddDummy: () => void;
   onBarcodes: (codes: string[]) => void;
   onDelete: (tagId: string) => void;
   onEditTag: (tagId: string) => void;
@@ -959,6 +964,16 @@ function ScanScreen({
                 </div>
               </section>
 
+              {isScanning ? (
+                <Button
+                  variant="outline"
+                  className="secondary-action"
+                  onClick={onAddDummy}
+                  disabled={cameraPaused}
+                >
+                  <Plus className="h-4 w-4" /> Add dummy data
+                </Button>
+              ) : null}
               {session.tags.length > 0 ? (
                 <p className="scan-assignment-progress" role="status">
                   {session.tags.filter(isCartonAssigned).length} of {session.tags.length} tags
@@ -1402,6 +1417,12 @@ function CartonCountContent() {
     );
     if (codes.length) setLastReadEvent({ tagId: codes.join(", "), kind: "unique" });
   }
+  function addDummyData() {
+    if (assignmentTagId !== null) return;
+    setScanSession((current) =>
+      current ? addDummyBarcode(current, new Date().toISOString()) : current,
+    );
+  }
   function applyTagAssignment(sku: string, line: string) {
     if (!scanSession || !assignmentTagId) return;
     const updated = assignScanTag(scanSession, assignmentTagId, sku, line);
@@ -1618,6 +1639,7 @@ function CartonCountContent() {
         {activeTab === "scan" ? (
           <ScanScreen
             session={scanSession}
+            onAddDummy={addDummyData}
             onEditTag={setAssignmentTagId}
             cameraPaused={assignmentTagId !== null}
             onDelete={deleteScanTag}

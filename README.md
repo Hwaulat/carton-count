@@ -6,7 +6,7 @@ This project was built with [Lovable](https://lovable.dev).
 
 ## Barcode scanning
 
-Choose an area and conveyor, then start a scan. The camera captures all detected barcodes in each frame using the browser's BarcodeDetector API. Camera decoding requires a supported browser and HTTPS (or localhost); the app explains when camera access or decoding is unavailable. Manual barcode input, demo batch loading, and read-event/duplicate/invalid diagnostic counters are not shown in the interface.
+Choose an area and conveyor, then start a scan. The camera captures all detected barcodes in each frame using the browser's BarcodeDetector API. Camera decoding requires a supported browser and HTTPS (or localhost); the app explains when camera access or decoding is unavailable. Manual barcode input and read-event/duplicate/invalid diagnostic counters are not shown in the interface. During an active scan, Add dummy data inserts one clearly labelled sample carton per click with a unique DUMMY code. Dummy tags follow the same per-tag assignment requirements and retain their dummy label in saved details.
 
 Each carton must have a unique barcode. Repeated reads of the same code count once within a session; product barcodes shared by multiple cartons cannot identify individual cartons.
 

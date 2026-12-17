@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assignCartons,
   assignScanTag,
+  addDummyBarcode,
   type ScanSession,
   canSaveScan,
   applyMachineOutput,
@@ -43,6 +44,27 @@ function complete(session: ScanSession, sku = "SAP1", line = "1") {
   );
 }
 describe("Mandatory assignment before saving", () => {
+  it("adds identifiable dummy tags only during scanning, preserves unique IDs after deletion, and still requires assignment", () => {
+    const first = addDummyBarcode(createScanSession("dummy", "now"), "first");
+    expect(first.tags[0]).toMatchObject({
+      tagId: "DUMMY001",
+      isDummy: true,
+      quantityScan: 1,
+      firstSeenAt: "first",
+      materialSap: "MAT-00001",
+    });
+    expect(first.tags[0]?.sku).toBeUndefined();
+    expect(first.tags[0]?.quantityUsed).toBeUndefined();
+    const second = addDummyBarcode({ ...first, tags: [] }, "second");
+    expect(second.tags[0]?.tagId).toBe("DUMMY002");
+    const stopped = stopScanSession(second, "stopped");
+    expect(addDummyBarcode(stopped, "ignored")).toEqual(stopped);
+    expect(canSaveScan(stopped)).toBe(false);
+    const assigned = assignScanTag(stopped, "DUMMY002", "SAP1", "1");
+    const storage = memoryStorage();
+    saveScanTransaction(storage, createScanTransaction(assigned, "saved", "DUMMY-TRX"));
+    expect(readSavedTransactions(storage)[0]?.tags[0]?.isDummy).toBe(true);
+  });
   it("accepts exact demo credentials", () => {
     expect(isDemoLoginValid(DEMO_CREDENTIALS.nik, DEMO_CREDENTIALS.password)).toBe(true);
     expect(isDemoLoginValid("1", DEMO_CREDENTIALS.password)).toBe(false);

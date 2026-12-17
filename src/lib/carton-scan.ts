@@ -26,6 +26,7 @@ export interface ScanTag extends BarcodeDetails {
   productionLine?: string;
   quantityUsed?: number;
   quantityScan?: number;
+  isDummy?: boolean;
 }
 
 export interface ScanSession {
@@ -214,6 +215,7 @@ function isStoredTransaction(value: unknown): value is ScanTransaction {
         tag !== null &&
         typeof tag.tagId === "string" &&
         typeof tag.firstSeenAt === "string" &&
+        (tag.isDummy === undefined || typeof tag.isDummy === "boolean") &&
         (tag.sku === undefined || typeof tag.sku === "string") &&
         (tag.productionLine === undefined || typeof tag.productionLine === "string") &&
         [tag.materialSap, tag.description, tag.recipientName, tag.lotNo, tag.batchVendor].every(
@@ -232,6 +234,32 @@ export function recordBarcodeBatch(session: ScanSession, barcodes: string[], sca
     (current, barcode) => recordTagRead(current, barcode.trim(), scannedAt),
     session,
   );
+}
+
+export function addDummyBarcode(session: ScanSession, scannedAt: string): ScanSession {
+  if (session.status !== "scanning") return session;
+  let sequence = session.readCount + 1;
+  while (session.tags.some((tag) => tag.tagId === `DUMMY${String(sequence).padStart(3, "0")}`))
+    sequence += 1;
+  const tagId = `DUMMY${String(sequence).padStart(3, "0")}`;
+  const products = ["Mineral Water 600 ml", "Ground Coffee 200 g", "Cooking Oil 1 L"];
+  const updated = recordBarcodeBatch(session, [tagId], scannedAt);
+  return {
+    ...updated,
+    tags: updated.tags.map((tag) =>
+      tag.tagId === tagId
+        ? {
+            ...tag,
+            isDummy: true,
+            materialSap: `MAT-${String(sequence).padStart(5, "0")}`,
+            description: products[(sequence - 1) % products.length]!,
+            recipientName: "Sample Warehouse",
+            lotNo: `LOT-DEMO-${String(sequence).padStart(3, "0")}`,
+            batchVendor: "VENDOR-DEMO",
+          }
+        : tag,
+    ),
+  };
 }
 
 export function assignCartons(
