@@ -411,55 +411,6 @@ function AssignmentDialog({
   );
 }
 
-function BarcodeInput({ onBarcodes }: { onBarcodes: (codes: string[]) => void }) {
-  const [value, setValue] = useState("");
-  const [message, setMessage] = useState("");
-  return (
-    <section className="barcode-input-panel">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const codes = value.split(/[\s,;]+/).filter(Boolean);
-          if (!codes.length) return;
-          onBarcodes(codes);
-          setValue("");
-          setMessage(`${codes.length} barcode reads submitted.`);
-        }}
-      >
-        <label htmlFor="barcode-batch">Barcode input</label>
-        <p>
-          Use a barcode reader, or paste multiple carton barcodes separated by new lines or commas.
-          Use a unique carton code for each carton.
-        </p>
-        <textarea
-          id="barcode-batch"
-          rows={3}
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder={"CTN0001\nCTN0002\nCTN0003"}
-        />
-        <Button type="submit" disabled={!value.trim()} size="sm">
-          Add barcodes
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            onBarcodes(
-              Array.from({ length: 12 }, (_, index) => `TAG${String(index + 1).padStart(3, "0")}`),
-            );
-            setMessage("Demo batch of 12 carton barcodes submitted.");
-          }}
-        >
-          Load demo batch
-        </Button>
-        <p role="status">{message}</p>
-      </form>
-    </section>
-  );
-}
-
 function TagRows({
   tags,
   className = "tag-list",
@@ -847,7 +798,10 @@ function CameraScannerViewport({
           {cameraLabel}
         </span>
         <div className="camera-hud-actions">
-          {(cameraState === "denied" || cameraState === "unavailable") && isScanning ? (
+          {(cameraState === "denied" ||
+            cameraState === "unavailable" ||
+            decoderState === "error") &&
+          isScanning ? (
             <button
               type="button"
               className="camera-hud-button"
@@ -874,8 +828,8 @@ function CameraScannerViewport({
       {cameraState === "live" && decoderState !== "ready" ? (
         <p className="decoder-notice" role="status">
           {decoderState === "unsupported"
-            ? "Camera barcode detection is unavailable in this browser. Use barcode input below or a supported mobile browser."
-            : "Barcode detection failed. Retry the camera or use barcode input below."}
+            ? "Camera barcode detection is unavailable in this browser. Use a browser with camera barcode support."
+            : "Barcode detection failed. Please retry the camera."}
         </p>
       ) : null}
       <div className="camera-hud-bottom">
@@ -1002,22 +956,6 @@ function ScanScreen({
                       <Clock3 size={15} /> Started {formatTime(session.startedAt)}
                     </span>
                   </div>
-                </div>
-              </section>
-
-              {isScanning ? <BarcodeInput onBarcodes={onBarcodes} /> : null}
-              <section className="session-metrics" aria-label="Scan session totals">
-                <div>
-                  <strong>{session.readCount}</strong>
-                  <span>Read events</span>
-                </div>
-                <div>
-                  <strong>{session.duplicateCount}</strong>
-                  <span>Duplicates</span>
-                </div>
-                <div>
-                  <strong>{session.invalidCount}</strong>
-                  <span>Invalid</span>
                 </div>
               </section>
 

@@ -2,7 +2,25 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { CartonCountApp } from "@/components/carton-count-app";
 import { readSavedTransactions } from "@/lib/carton-scan";
+const frames: { rawValue: string }[][] = [];
 beforeAll(() => {
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) },
+  });
+  Object.defineProperty(window, "BarcodeDetector", {
+    configurable: true,
+    value: class {
+      async detect() {
+        return frames.shift() ?? [];
+      }
+    },
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+    configurable: true,
+    get: () => 2,
+  });
+  HTMLMediaElement.prototype.play = async () => {};
   Object.defineProperty(window, "PointerEvent", { configurable: true, value: MouseEvent });
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.setPointerCapture = () => {};
@@ -11,6 +29,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  frames.length = 0;
   window.localStorage.clear();
 });
 async function start() {
@@ -25,13 +44,23 @@ async function start() {
   });
   fireEvent.click(await screen.findByRole("option", { name: "Conveyor 1" }));
   fireEvent.click(within(setup).getByRole("button", { name: /Start scan/ }));
-  await screen.findByRole("button", { name: "Load demo batch" });
+  await screen.findByText("LIVE CAMERA");
+  expect(screen.queryByLabelText("Barcode input")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load demo batch" })).not.toBeInTheDocument();
+  for (const label of ["Read events", "Duplicates", "Invalid"])
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Recent scans" })).not.toBeInTheDocument();
 }
-function scan(codes: string) {
-  fireEvent.change(screen.getByLabelText("Barcode input"), { target: { value: codes } });
-  fireEvent.click(screen.getByRole("button", { name: "Add barcodes" }));
+async function scan(codes: string) {
+  frames.push(
+    codes
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((rawValue) => ({ rawValue })),
+  );
+  await waitFor(() => expect(frames).toHaveLength(0), { timeout: 2500 });
 }
+
 function assign(sku: string, line: string, barcode: string) {
   const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
   expect(within(dialog).getByText(new RegExp(`Barcode: ${barcode}`))).toBeInTheDocument();
@@ -51,14 +80,14 @@ async function saveAndRead() {
 }
 it("lets an operator assign one tag immediately, scan another, and save different SKU and line per tag", async () => {
   await start();
-  scan("CTN1");
+  await scan("CTN1");
   fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN1" }));
   assign("WATER-600", "1", "CTN1");
   expect(screen.getByRole("button", { name: /Stop scan/ })).toBeInTheDocument();
-  scan("CTN2");
+  await scan("CTN2");
   fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN2" }));
   assign("COFFEE-200", "2", "CTN2");
-  scan("CTN1");
+  await scan("CTN1");
   fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
   expect(
     screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
@@ -82,7 +111,7 @@ it("lets an operator assign one tag immediately, scan another, and save differen
 }, 20000);
 it("collects tags first, then requires individual assignments without leaking values to the next tag", async () => {
   await start();
-  scan("CTN1\nCTN2\nCTN3");
+  await scan("CTN1\nCTN2\nCTN3");
   expect(
     screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
   ).not.toBeInTheDocument();
@@ -107,10 +136,10 @@ it("collects tags first, then requires individual assignments without leaking va
 }, 20000);
 it("can defer a tag during active scanning, but cannot save it unassigned after stopping", async () => {
   await start();
-  scan("CTN1");
+  await scan("CTN1");
   fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN1" }));
   fireEvent.click(screen.getByRole("button", { name: "Continue scanning" }));
-  scan("CTN2");
+  await scan("CTN2");
   fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
   expect(screen.getByRole("dialog", { name: "Assign SKU & production line" })).toBeInTheDocument();
   expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
