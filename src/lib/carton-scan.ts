@@ -9,6 +9,7 @@ export const DEMO_OPERATOR = {
 } as const;
 
 export const TRANSACTIONS_STORAGE_KEY = "carton-count.transactions.v1";
+export const PRODUCTION_LINES: readonly string[] = ["1", "2", "3"];
 
 export interface BarcodeDetails {
   materialSap?: string;
@@ -69,20 +70,46 @@ export function isTransactionAssigned(transaction: ScanTransaction): boolean {
   return transaction.tags.length > 0 && transaction.tags.every(isCartonAssigned);
 }
 
-export function deleteSavedTag(storage: KeyValueStorage, transactionId: string, tagId: string) {
-  const updated = readSavedTransactions(storage).flatMap((transaction) => {
-    if (transaction.transactionId !== transactionId) return [transaction];
-    if (
-      isTransactionAssigned(transaction) ||
-      transaction.tags.some((tag) => tag.tagId === tagId && isCartonAssigned(tag))
-    ) {
-      throw new Error("Assigned cartons cannot be deleted.");
-    }
-    const tags = transaction.tags.filter((tag) => tag.tagId !== tagId);
-    return tags.length ? [{ ...transaction, tags, totalUniqueTags: tags.length }] : [];
-  });
-  storage.setItem(TRANSACTIONS_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
+function hasCompleteScanAssignment(tags: ScanTag[]): boolean {
+  const first = tags[0];
+  return Boolean(
+    first &&
+    first.sku?.trim() &&
+    PRODUCTION_LINES.includes(first.productionLine ?? "") &&
+    tags.every(
+      (tag) =>
+        isCartonAssigned(tag) &&
+        tag.sku === first.sku &&
+        tag.productionLine === first.productionLine,
+    ),
+  );
+}
+
+export function canSaveScan(session: ScanSession): boolean {
+  return (
+    session.status === "review" &&
+    session.stoppedAt !== null &&
+    hasCompleteScanAssignment(session.tags)
+  );
+}
+
+export function assignScanSession(
+  session: ScanSession,
+  sku: string,
+  productionLine: string,
+): ScanSession {
+  if (
+    session.status !== "review" ||
+    !session.tags.length ||
+    !sku.trim() ||
+    !PRODUCTION_LINES.includes(productionLine)
+  ) {
+    throw new Error("Stop scanning and enter SKU and production line before saving.");
+  }
+  return {
+    ...session,
+    tags: session.tags.map((tag) => ({ ...tag, sku: sku.trim(), productionLine })),
+  };
 }
 
 export function isDemoLoginValid(nik: string, password: string): boolean {
@@ -151,6 +178,9 @@ export function createScanTransaction(
   }
   if (session.tags.length === 0) {
     throw new Error("At least one valid tag is required.");
+  }
+  if (!canSaveScan(session)) {
+    throw new Error("SKU and production line are required for every carton before saving.");
   }
 
   return {
@@ -240,37 +270,6 @@ export function applyMachineOutput(
   );
 }
 
-export function updateSavedAssignments(
-  storage: KeyValueStorage,
-  transactionIds: string[],
-  cartonIds: string[] | null,
-  sku: string,
-  productionLine: string,
-  details: BarcodeDetails = {},
-) {
-  const updated = readSavedTransactions(storage).map((transaction) =>
-    transactionIds.includes(transaction.transactionId) && !isTransactionAssigned(transaction)
-      ? {
-          ...transaction,
-          tags: assignCartons(
-            transaction.tags,
-            transaction.tags
-              .filter(
-                (tag) =>
-                  !isCartonAssigned(tag) && (cartonIds === null || cartonIds.includes(tag.tagId)),
-              )
-              .map((tag) => tag.tagId),
-            sku,
-            productionLine,
-            details,
-          ),
-        }
-      : transaction,
-  );
-  storage.setItem(TRANSACTIONS_STORAGE_KEY, JSON.stringify(updated));
-  return updated;
-}
-
 export function readSavedTransactions(storage: KeyValueStorage): ScanTransaction[] {
   try {
     const raw = storage.getItem(TRANSACTIONS_STORAGE_KEY);
@@ -286,6 +285,14 @@ export function saveScanTransaction(
   storage: KeyValueStorage,
   transaction: ScanTransaction,
 ): ScanTransaction[] {
+  if (
+    !hasCompleteScanAssignment(transaction.tags) ||
+    transaction.totalUniqueTags !== transaction.tags.length
+  ) {
+    throw new Error(
+      "A saved transaction requires SKU and production line for all scanned cartons.",
+    );
+  }
   const transactions = readSavedTransactions(storage);
   const existing = transactions.find((saved) => saved.sessionId === transaction.sessionId);
   if (existing) return transactions;

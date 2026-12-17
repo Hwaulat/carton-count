@@ -8,6 +8,7 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@import "@fontsource-variable/inter";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -30,6 +31,7 @@
  */
 
 @theme inline {
+  --font-sans: "Inter Variable", Inter, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -190,7 +192,14 @@
     padding: 12px;
     background: var(--page-canvas);
     color: var(--foreground);
-    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    font-family: var(--font-sans);
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-sans);
   }
 }
 
@@ -1423,7 +1432,7 @@
 
 .tag-id {
   overflow-wrap: anywhere;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-sans);
   font-size: 0.75rem;
   font-weight: 650;
 }
@@ -1816,7 +1825,7 @@
 }
 
 .detail-mono {
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-sans);
 }
 
 .detail-tags-heading h3 {
@@ -1937,31 +1946,6 @@
   .carton-card-details {
     animation: none;
   }
-}
-.selection-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  margin-block: 0.75rem;
-  padding: 0.75rem;
-  background: #fff7f7;
-  border: 1px solid #fee2e2;
-  border-radius: 12px;
-  font-size: 0.75rem;
-}
-.selection-toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 32px;
-}
-.selection-toolbar > span {
-  color: var(--muted-foreground);
-  margin-left: auto;
-}
-.selection-toolbar > button {
-  width: 100%;
 }
 .carton-select {
   display: flex;
@@ -2241,22 +2225,6 @@ body:has(.device-mockup) .app-dialog-overlay {
   min-height: 44px;
   padding-block: 16px;
 }
-.selection-toolbar {
-  margin-block: 8px;
-  padding: 12px;
-  border-color: var(--border);
-  background: var(--secondary);
-  border-radius: 8px;
-  font-size: 12px;
-}
-.selection-toolbar > .ui-button {
-  height: 36px;
-  border-radius: 8px;
-  font-size: 14px;
-}
-.selection-toolbar .ui-checkbox {
-  flex: none;
-}
 .search-field,
 .date-filter {
   height: 44px;
@@ -2400,4 +2368,33 @@ body:has(.device-mockup) .app-dialog-overlay {
   margin-block: 8px;
   font-size: 12px;
   color: var(--muted-foreground);
+}
+
+.scan-assignment-summary {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.scan-assignment-summary dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.scan-assignment-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.scan-assignment-summary dt {
+  color: var(--muted-foreground);
+}
+.scan-assignment-summary dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: right;
 }

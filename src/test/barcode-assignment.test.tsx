@@ -1,125 +1,99 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { CartonCountApp } from "@/components/carton-count-app";
-import {
-  createScanSession,
-  createScanTransaction,
-  recordBarcodeBatch,
-  stopScanSession,
-  saveScanTransaction,
-  readSavedTransactions,
-  isTransactionAssigned,
-} from "@/lib/carton-scan";
-
+import { readSavedTransactions } from "@/lib/carton-scan";
+beforeAll(() => {
+  Object.defineProperty(window, "PointerEvent", { configurable: true, value: MouseEvent });
+  HTMLElement.prototype.hasPointerCapture = () => false;
+  HTMLElement.prototype.setPointerCapture = () => {};
+  HTMLElement.prototype.releasePointerCapture = () => {};
+  HTMLElement.prototype.scrollIntoView = () => {};
+});
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
 });
-function seed(count = 12) {
+async function start() {
   window.localStorage.setItem("carton-count.session.v1", JSON.stringify({ nik: "000001" }));
-  const timestamp = "2026-12-16T01:00:00Z";
-  const session = recordBarcodeBatch(
-    createScanSession("batch", timestamp),
-    Array.from({ length: count }, (_, i) => `CTN${i + 1}`),
-    timestamp,
-  );
-  session.tags = session.tags.map((tag) => ({
-    ...tag,
-    materialSap: "MAT-001",
-    description: "Mineral Water 600 ml",
-    recipientName: "Warehouse A",
-    lotNo: "LOT-001",
-    batchVendor: "VENDOR-01",
-  }));
-  const transaction = createScanTransaction(
-    stopScanSession(session, timestamp),
-    timestamp,
-    "TRX-BATCH",
-  );
-  saveScanTransaction(window.localStorage, transaction);
-}
-async function openRecent() {
   render(<CartonCountApp />);
-  await screen.findByRole("heading", { name: "Recent scans" });
-  expect(screen.getByRole("heading", { name: "Last transaction scanned" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /^View scan from/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Start scan/ }));
+  const setup = screen.getByRole("dialog", { name: "Select an area and conveyor" });
+  fireEvent.keyDown(within(setup).getByRole("combobox", { name: "Area" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Area A" }));
+  fireEvent.keyDown(within(setup).getByRole("combobox", { name: "Conveyor" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "Conveyor 1" }));
+  fireEvent.click(within(setup).getByRole("button", { name: /Start scan/ }));
+  await screen.findByRole("button", { name: "Load demo batch" });
 }
-function assign() {
-  fireEvent.click(screen.getByRole("button", { name: "Assign SKU & line" }));
-  fireEvent.change(screen.getByLabelText("No. SKU SAP"), { target: { value: "WATER-600" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Production line" }), {
+function enterAssignment() {
+  const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
+  fireEvent.change(within(dialog).getByLabelText("No. SKU SAP"), {
+    target: { value: "WATER-600" },
+  });
+  expect(within(dialog).getByRole("button", { name: "Apply scan details" })).toBeDisabled();
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Production line" }), {
     target: { value: "2" },
   });
-  expect(screen.queryByText("Barcode information")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Apply assignment" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply scan details" }));
 }
-it("deletes a selected carton across pages and moves the completed assignment from Recent scans to read-only History", async () => {
-  seed();
-  await openRecent();
-  expect(screen.queryByText("TRX-BATCH")).not.toBeInTheDocument();
-  expect(screen.queryByText("Session ID")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select all cartons" }));
+it("requires global assignment after stopping, removes all checkboxes, and saves directly to History", async () => {
+  await start();
+  fireEvent.click(screen.getByRole("button", { name: "Load demo batch" }));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
+  expect(within(dialog).getByRole("button", { name: "Apply scan details" })).toBeDisabled();
+  expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "Assign SKU & production line" })).toBeInTheDocument();
+  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
+  enterAssignment();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByRole("checkbox", { name: "Select carton CTN12" })).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag CTN12" }));
-  fireEvent.click(screen.getByRole("button", { name: "Keep tag" }));
-  expect(readSavedTransactions(window.localStorage)[0]?.tags).toHaveLength(12);
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag CTN12" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete tag TAG012" }));
   fireEvent.click(screen.getByRole("button", { name: "Delete tag" }));
-  await waitFor(() =>
-    expect(readSavedTransactions(window.localStorage)[0]?.totalUniqueTags).toBe(11),
-  );
-  expect(screen.getByText("11 selected")).toBeInTheDocument();
-  assign();
-  await waitFor(() =>
-    expect(isTransactionAssigned(readSavedTransactions(window.localStorage)[0]!)).toBe(true),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+  await waitFor(() => expect(readSavedTransactions(window.localStorage)[0]?.tags).toHaveLength(11));
   expect(
     readSavedTransactions(window.localStorage)[0]?.tags.every(
-      (tag) =>
-        tag.sku === "WATER-600" && tag.productionLine === "2" && tag.materialSap === "MAT-001",
+      (tag) => tag.sku === "WATER-600" && tag.productionLine === "2",
     ),
   ).toBe(true);
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Assign SKU & line" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^Delete tag/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  expect(screen.getByText("No unassigned scans")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Last transaction scanned" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   expect(screen.getByRole("button", { name: /^View scan from/ })).toBeInTheDocument();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Assign SKU & line" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^View scan from/ }));
   expect(screen.getByText("Assigned transaction · read only")).toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Delete tag/ })).not.toBeInTheDocument();
+}, 20000);
+it("can discard the mandatory assignment flow without saving an incomplete transaction", async () => {
+  await start();
+  fireEvent.click(screen.getByRole("button", { name: "Load demo batch" }));
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Discard scan" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Discard this scan?" })).getByRole("button", {
+      name: "Discard scan",
+    }),
+  );
+  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
+  expect(
+    screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Start scan/ })).toBeInTheDocument();
 }, 15000);
-it("keeps partially assigned transactions in Recent scans and excludes them from History", async () => {
-  seed(2);
-  await openRecent();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select carton CTN1" }));
-  assign();
-  expect(readSavedTransactions(window.localStorage)[0]?.tags[0]?.sku).toBe("WATER-600");
-  expect(screen.queryByRole("checkbox", { name: "Select carton CTN1" })).not.toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "Select carton CTN2" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  expect(screen.getByRole("button", { name: /^View scan from/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "History" }));
-  expect(screen.getByText("No assigned transactions")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^View scan from/ })).not.toBeInTheDocument();
-});
-it("assigns all pending transactions from Recent scans and removes a saved scan when its last tag is deleted", async () => {
-  seed(1);
-  await openRecent();
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag CTN1" }));
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag" }));
-  await waitFor(() => expect(readSavedTransactions(window.localStorage)).toHaveLength(0));
-  expect(screen.getByText("No unassigned scans")).toBeInTheDocument();
-  cleanup();
-  seed(2);
-  render(<CartonCountApp />);
-  await screen.findByRole("heading", { name: "Recent scans" });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select all transactions" }));
-  assign();
-  expect(isTransactionAssigned(readSavedTransactions(window.localStorage)[0]!)).toBe(true);
-  expect(screen.getByText("No unassigned scans")).toBeInTheDocument();
-});
+it("cannot save an empty scan and does not request assignment for zero cartons", async () => {
+  await start();
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  expect(
+    screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+}, 15000);

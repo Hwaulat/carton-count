@@ -30,4 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project implementation decisions
-- Keep the MVP as a mobile-first TanStack Start app with local demo sign-in and same-device transaction storage. Scan multiple carton barcodes per camera frame where the browser supports BarcodeDetector, with explicit barcode input and demo batch alternatives. Cartons and saved transactions can receive SKU and production line assignments.
+- Keep the MVP as a mobile-first TanStack Start app with local demo sign-in and same-device transaction storage. Scan multiple carton barcodes per camera frame where the browser supports BarcodeDetector, with explicit barcode input and demo batch alternatives. After stopping, require one SKU and production line for the entire scan before saving. Do not allow checkbox selection or deferred assignment. Saved transactions are read only; carton deletion is available during review before saving.
