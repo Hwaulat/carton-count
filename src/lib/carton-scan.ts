@@ -71,17 +71,11 @@ export function isTransactionAssigned(transaction: ScanTransaction): boolean {
 }
 
 function hasCompleteScanAssignment(tags: ScanTag[]): boolean {
-  const first = tags[0];
-  return Boolean(
-    first &&
-    first.sku?.trim() &&
-    PRODUCTION_LINES.includes(first.productionLine ?? "") &&
+  return (
+    tags.length > 0 &&
     tags.every(
-      (tag) =>
-        isCartonAssigned(tag) &&
-        tag.sku === first.sku &&
-        tag.productionLine === first.productionLine,
-    ),
+      (tag) => isCartonAssigned(tag) && PRODUCTION_LINES.includes(tag.productionLine ?? ""),
+    )
   );
 }
 
@@ -93,22 +87,24 @@ export function canSaveScan(session: ScanSession): boolean {
   );
 }
 
-export function assignScanSession(
+export function assignScanTag(
   session: ScanSession,
+  tagId: string,
   sku: string,
   productionLine: string,
 ): ScanSession {
   if (
-    session.status !== "review" ||
-    !session.tags.length ||
+    !session.tags.some((tag) => tag.tagId === tagId) ||
     !sku.trim() ||
     !PRODUCTION_LINES.includes(productionLine)
   ) {
-    throw new Error("Stop scanning and enter SKU and production line before saving.");
+    throw new Error("Select a scanned barcode and enter its SKU and production line.");
   }
   return {
     ...session,
-    tags: session.tags.map((tag) => ({ ...tag, sku: sku.trim(), productionLine })),
+    tags: session.tags.map((tag) =>
+      tag.tagId === tagId ? { ...tag, sku: sku.trim(), productionLine } : tag,
+    ),
   };
 }
 

@@ -51,7 +51,8 @@ import {
 } from "@/components/ui/select";
 import {
   createScanSession,
-  assignScanSession,
+  assignScanTag,
+  isCartonAssigned,
   canSaveScan,
   PRODUCTION_LINES,
   isTransactionAssigned,
@@ -72,7 +73,11 @@ type Operator = { nik: string; name: string };
 type CameraState = "idle" | "requesting" | "live" | "unavailable" | "denied" | "off";
 type LastReadEvent = { tagId: string; kind: "unique" | "duplicate" } | null;
 type Confirmation =
-  { kind: "save" } | { kind: "cancel" } | { kind: "navigate"; tab: Tab } | { kind: "logout" };
+  | { kind: "deleteTag"; tagId: string }
+  | { kind: "save" }
+  | { kind: "cancel" }
+  | { kind: "navigate"; tab: Tab }
+  | { kind: "logout" };
 
 const AUTH_STORAGE_KEY = "carton-count.session.v1";
 const SCAN_AREAS = ["Area A", "Area B", "Area C"] as const;
@@ -281,53 +286,68 @@ function LoginScreen({ onLogin }: { onLogin: (nik: string, password: string) => 
 const CARTONS_PER_PAGE = 10;
 
 function AssignmentDialog({
-  open,
-  count,
-  initialSku,
-  initialLine,
+  tag,
+  required,
+  pendingCount,
+  scanning,
   onApply,
+  onClose,
   onDiscard,
+  onDelete,
 }: {
-  open: boolean;
-  count: number;
-  initialSku: string;
-  initialLine: string;
+  tag: ScanTag | null;
+  required: boolean;
+  pendingCount: number;
+  scanning: boolean;
   onApply: (sku: string, line: string) => void;
+  onClose: () => void;
   onDiscard: () => void;
+  onDelete: () => void;
 }) {
   const [sku, setSku] = useState("");
   const [line, setLine] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    if (open) {
-      setSku(initialSku);
-      setLine(initialLine);
-      setError("");
-    }
-  }, [open, initialSku, initialLine]);
+    setSku(tag?.sku ?? "");
+    setLine(tag?.productionLine ?? "");
+    setError("");
+  }, [tag?.tagId, tag?.sku, tag?.productionLine]);
   return (
-    <Dialog open={open} onOpenChange={() => {}}>
+    <Dialog
+      open={tag !== null}
+      onOpenChange={(open) => {
+        if (!open && !required) onClose();
+      }}
+    >
       <DialogContent
         className="assignment-dialog"
-        showCloseButton={false}
-        onEscapeKeyDown={(event) => event.preventDefault()}
-        onInteractOutside={(event) => event.preventDefault()}
+        showCloseButton={!required}
+        onEscapeKeyDown={(event) => {
+          if (required) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (required) event.preventDefault();
+        }}
       >
         <DialogHeader>
           <DialogTitle>Assign SKU & production line</DialogTitle>
           <DialogDescription>
-            Required for all {count} scanned cartons before saving. This SKU and production line
-            apply to the entire scan.
+            Barcode: {tag?.tagId}. These details apply only to this tag.
+            {required
+              ? ` Complete each tag before saving. ${pendingCount} remaining.`
+              : scanning
+                ? " You can continue scanning after this."
+                : " Update this tag before saving."}
           </DialogDescription>
         </DialogHeader>
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!sku.trim() || !PRODUCTION_LINES.includes(line) || !count) return;
+            if (!tag || !sku.trim() || !PRODUCTION_LINES.includes(line)) return;
             try {
               onApply(sku.trim(), line);
             } catch {
-              setError("Unable to apply scan details. Please retry.");
+              setError("Unable to save tag details. Please retry.");
             }
           }}
         >
@@ -366,15 +386,23 @@ function AssignmentDialog({
               {error}
             </p>
           ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            className="remove-assignment-tag"
+            onClick={onDelete}
+          >
+            <Trash2 /> Remove this tag
+          </Button>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onDiscard}>
-              Discard scan
+            <Button type="button" variant="outline" onClick={required ? onDiscard : onClose}>
+              {required ? "Discard scan" : scanning ? "Continue scanning" : "Back to review"}
             </Button>
             <Button
               type="submit"
-              disabled={!sku.trim() || !PRODUCTION_LINES.includes(line) || !count}
+              disabled={!sku.trim() || !PRODUCTION_LINES.includes(line) || !tag}
             >
-              Apply scan details
+              Save tag details
             </Button>
           </DialogFooter>
         </form>
@@ -437,11 +465,13 @@ function TagRows({
   className = "tag-list",
   label = "Scanned cartons",
   onDelete,
+  onEdit,
 }: {
   tags: ScanSession["tags"];
   className?: string;
   label?: string;
   onDelete?: ((tagId: string) => void) | undefined;
+  onEdit?: ((tagId: string) => void) | undefined;
 }) {
   const [page, setPage] = useState(0);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -510,7 +540,11 @@ function TagRows({
       </Dialog>
       <div className={className} role="list" aria-label={label}>
         {visibleTags.map((tag, index) => (
-          <div className="selectable-carton" role="listitem" key={tag.tagId}>
+          <div
+            className={`selectable-carton${onEdit ? " has-tag-assignment" : ""}`}
+            role="listitem"
+            key={tag.tagId}
+          >
             {onDelete ? (
               <div className="carton-row-actions">
                 <Button
@@ -550,6 +584,23 @@ function TagRows({
                 <span className="tag-time">Scanned {formatDateTime(tag.firstSeenAt)}</span>
               </div>
             </details>
+            {onEdit ? (
+              <div className="tag-assignment-action">
+                <span className={isCartonAssigned(tag) ? "tag-status is-assigned" : "tag-status"}>
+                  {isCartonAssigned(tag)
+                    ? `SKU ${tag.sku} · Line ${tag.productionLine}`
+                    : "SKU & production line required"}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`${isCartonAssigned(tag) ? "Edit" : "Assign"} details for ${tag.tagId}`}
+                  onClick={() => onEdit(tag.tagId)}
+                >
+                  {isCartonAssigned(tag) ? "Edit details" : "Assign details"}
+                </Button>
+              </div>
+            ) : null}
           </div>
         ))}
       </div>
@@ -854,7 +905,6 @@ function ScanScreen({
   session,
   latestTransaction,
   lastReadEvent,
-  transactions,
   onStart,
   onStop,
   onCancel,
@@ -862,22 +912,22 @@ function ScanScreen({
   onOpenTransaction,
   onBarcodes,
   onDelete,
-  onEditAssignment,
+  onEditTag,
+  cameraPaused,
 }: {
   onBarcodes: (codes: string[]) => void;
   onDelete: (tagId: string) => void;
-  onEditAssignment: () => void;
+  onEditTag: (tagId: string) => void;
+  cameraPaused: boolean;
   session: ScanSession | null;
   latestTransaction: ScanTransaction | null;
   lastReadEvent: LastReadEvent;
-  transactions: ScanTransaction[];
   onStart: () => void;
   onStop: () => void;
   onCancel: () => void;
   onSave: () => void;
   onOpenTransaction: (transaction: ScanTransaction) => void;
 }) {
-  const recent = transactions.filter(isTransactionAssigned).slice(0, 5);
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const isScanning = session?.status === "scanning";
   const isReviewing = session?.status === "review";
@@ -936,8 +986,8 @@ function ScanScreen({
 
                 <div className="scanner-camera-layout">
                   <CameraScannerViewport
-                    isScanning={isScanning}
-                    isReviewing={isReviewing}
+                    isScanning={isScanning && !cameraPaused}
+                    isReviewing={isReviewing || cameraPaused}
                     lastReadEvent={lastReadEvent}
                     cameraEnabled={cameraEnabled}
                     onToggleCamera={toggleCamera}
@@ -971,26 +1021,11 @@ function ScanScreen({
                 </div>
               </section>
 
-              {isReviewing && session.tags.length > 0 ? (
-                <section className="scan-assignment-summary" aria-label="Scan assignment">
-                  <dl>
-                    <div>
-                      <dt>No. SKU SAP</dt>
-                      <dd>{session.tags[0]?.sku || "Required"}</dd>
-                    </div>
-                    <div>
-                      <dt>Production line</dt>
-                      <dd>
-                        {session.tags[0]?.productionLine
-                          ? `Line ${session.tags[0].productionLine}`
-                          : "Required"}
-                      </dd>
-                    </div>
-                  </dl>
-                  <Button variant="outline" size="sm" onClick={onEditAssignment}>
-                    {canSaveScan(session) ? "Edit scan details" : "Complete scan details"}
-                  </Button>
-                </section>
+              {session.tags.length > 0 ? (
+                <p className="scan-assignment-progress" role="status">
+                  {session.tags.filter(isCartonAssigned).length} of {session.tags.length} tags
+                  complete · Each tag has its own SKU and production line
+                </p>
               ) : null}
               <div className="scan-action-row">
                 {isScanning ? (
@@ -1041,7 +1076,8 @@ function ScanScreen({
                 <TagRows
                   key={session.sessionId}
                   tags={session.tags}
-                  onDelete={isReviewing ? onDelete : undefined}
+                  onDelete={onDelete}
+                  onEdit={onEditTag}
                 />
               </section>
             </>
@@ -1083,40 +1119,6 @@ function ScanScreen({
             </>
           )}
         </div>
-
-        <section className="list-section recent-section">
-          <div className="section-heading">
-            <div>
-              <h2>Recent scans</h2>
-              <p>Completed scans on this device</p>
-            </div>
-            <span className="mode-pill">{recent.length} scans</span>
-          </div>
-
-          {recent.length > 0 ? (
-            <div className="transaction-list recent-list">
-              {recent.map((transaction) => (
-                <TransactionRow
-                  key={transaction.transactionId}
-                  transaction={transaction}
-                  onClick={() => onOpenTransaction(transaction)}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="recent-empty">
-              <span className="empty-icon">
-                <History className="h-5 w-5" />
-              </span>
-              <div>
-                <strong>No completed scans</strong>
-                <span>
-                  Completed scans will appear here after SKU and production line are entered.
-                </span>
-              </div>
-            </div>
-          )}
-        </section>
       </div>
     </div>
   );
@@ -1422,7 +1424,7 @@ function CartonCountContent() {
   const [activeTab, setActiveTab] = useState<Tab>("scan");
   const [scanSession, setScanSession] = useState<ScanSession | null>(null);
   const [scanSetupOpen, setScanSetupOpen] = useState(false);
-  const [assignmentOpen, setAssignmentOpen] = useState(false);
+  const [assignmentTagId, setAssignmentTagId] = useState<string | null>(null);
   const [selectedArea, setSelectedArea] = useState("");
   const [selectedConveyor, setSelectedConveyor] = useState("");
   const [lastReadEvent, setLastReadEvent] = useState<LastReadEvent>(null);
@@ -1454,6 +1456,7 @@ function CartonCountContent() {
   }, []);
 
   function captureBarcodes(codes: string[]) {
+    if (assignmentTagId !== null) return;
     setScanSession((current) =>
       current?.status === "scanning"
         ? recordBarcodeBatch(current, codes, new Date().toISOString())
@@ -1461,10 +1464,26 @@ function CartonCountContent() {
     );
     if (codes.length) setLastReadEvent({ tagId: codes.join(", "), kind: "unique" });
   }
-  function applyScanAssignment(sku: string, line: string) {
+  function applyTagAssignment(sku: string, line: string) {
+    if (!scanSession || !assignmentTagId) return;
+    const updated = assignScanTag(scanSession, assignmentTagId, sku, line);
+    setScanSession(updated);
+    setAssignmentTagId(
+      updated.status === "review"
+        ? (updated.tags.find((tag) => !isCartonAssigned(tag))?.tagId ?? null)
+        : null,
+    );
+  }
+  function deleteScanTag(tagId: string) {
     if (!scanSession) return;
-    setScanSession(assignScanSession(scanSession, sku, line));
-    setAssignmentOpen(false);
+    const updated = { ...scanSession, tags: scanSession.tags.filter((tag) => tag.tagId !== tagId) };
+    setScanSession(updated);
+    if (assignmentTagId === tagId)
+      setAssignmentTagId(
+        updated.status === "review"
+          ? (updated.tags.find((tag) => !isCartonAssigned(tag))?.tagId ?? null)
+          : null,
+      );
   }
 
   const visibleTransactions = useMemo(
@@ -1492,7 +1511,7 @@ function CartonCountContent() {
   function startScan() {
     if (!selectedArea || !selectedConveyor) return;
 
-    setAssignmentOpen(false);
+    setAssignmentTagId(null);
     setLatestTransaction(null);
     setLastReadEvent(null);
     setScanSession(
@@ -1512,7 +1531,7 @@ function CartonCountContent() {
     const stopped = stopScanSession(scanSession, new Date().toISOString());
     setLastReadEvent(null);
     setScanSession(stopped);
-    setAssignmentOpen(stopped.tags.length > 0);
+    setAssignmentTagId(stopped.tags.find((tag) => !isCartonAssigned(tag))?.tagId ?? null);
   }
 
   function handleNavigation(tab: Tab) {
@@ -1544,7 +1563,7 @@ function CartonCountContent() {
     }
     setOperator(null);
     setScanSession(null);
-    setAssignmentOpen(false);
+    setAssignmentTagId(null);
     setLastReadEvent(null);
     setLatestTransaction(null);
     setActiveTab("scan");
@@ -1553,11 +1572,17 @@ function CartonCountContent() {
   function confirmAction() {
     if (!confirmation) return;
 
+    if (confirmation.kind === "deleteTag") {
+      deleteScanTag(confirmation.tagId);
+      setConfirmation(null);
+      return;
+    }
+
     if (confirmation.kind === "save") {
       if (!scanSession) return;
       if (!canSaveScan(scanSession)) {
         setConfirmation(null);
-        setAssignmentOpen(scanSession.tags.length > 0);
+        setAssignmentTagId(scanSession.tags.find((tag) => !isCartonAssigned(tag))?.tagId ?? null);
         return;
       }
       setSaveError("");
@@ -1584,7 +1609,7 @@ function CartonCountContent() {
     const action = confirmation;
     setConfirmation(null);
     setScanSession(null);
-    setAssignmentOpen(false);
+    setAssignmentTagId(null);
     setLastReadEvent(null);
     if (action.kind === "navigate") setActiveTab(action.tab);
     if (action.kind === "logout") finishLogout();
@@ -1592,31 +1617,37 @@ function CartonCountContent() {
   }
 
   const confirmationTitle =
-    confirmation?.kind === "save"
-      ? "Save this transaction?"
-      : confirmation?.kind === "cancel"
-        ? "Discard this scan?"
-        : confirmation?.kind === "logout"
-          ? "Discard and sign out?"
-          : "Leave this scan?";
+    confirmation?.kind === "deleteTag"
+      ? "Delete scanned tag?"
+      : confirmation?.kind === "save"
+        ? "Save this transaction?"
+        : confirmation?.kind === "cancel"
+          ? "Discard this scan?"
+          : confirmation?.kind === "logout"
+            ? "Discard and sign out?"
+            : "Leave this scan?";
 
   const confirmationDescription =
-    confirmation?.kind === "save"
-      ? `Save ${scanSession?.tags.length ?? 0} carton barcodes as a transaction on this device.`
-      : confirmation?.kind === "cancel"
-        ? "The unsaved scan results will be discarded. This cannot be undone."
-        : confirmation?.kind === "logout"
-          ? "The unsaved scan will be discarded. Saved transactions will stay on this device."
-          : "The unsaved scan will be discarded before you leave this screen.";
+    confirmation?.kind === "deleteTag"
+      ? `Remove ${confirmation.tagId} from this scan and update the carton count.`
+      : confirmation?.kind === "save"
+        ? `Save ${scanSession?.tags.length ?? 0} carton barcodes as a transaction on this device.`
+        : confirmation?.kind === "cancel"
+          ? "The unsaved scan results will be discarded. This cannot be undone."
+          : confirmation?.kind === "logout"
+            ? "The unsaved scan will be discarded. Saved transactions will stay on this device."
+            : "The unsaved scan will be discarded before you leave this screen.";
 
   const confirmationButtonLabel =
-    confirmation?.kind === "save"
-      ? "Save transaction"
-      : confirmation?.kind === "logout"
-        ? "Discard and sign out"
-        : confirmation?.kind === "cancel"
-          ? "Discard scan"
-          : "Discard and continue";
+    confirmation?.kind === "deleteTag"
+      ? "Delete tag"
+      : confirmation?.kind === "save"
+        ? "Save transaction"
+        : confirmation?.kind === "logout"
+          ? "Discard and sign out"
+          : confirmation?.kind === "cancel"
+            ? "Discard scan"
+            : "Discard and continue";
 
   if (!hydrated) {
     return (
@@ -1649,26 +1680,22 @@ function CartonCountContent() {
         {activeTab === "scan" ? (
           <ScanScreen
             session={scanSession}
-            onEditAssignment={() => setAssignmentOpen(true)}
-            onDelete={(tagId) =>
-              setScanSession((current) =>
-                current?.status === "review"
-                  ? { ...current, tags: current.tags.filter((tag) => tag.tagId !== tagId) }
-                  : current,
-              )
-            }
+            onEditTag={setAssignmentTagId}
+            cameraPaused={assignmentTagId !== null}
+            onDelete={deleteScanTag}
             onBarcodes={captureBarcodes}
             latestTransaction={
               latestTransaction ?? visibleTransactions.find(isTransactionAssigned) ?? null
             }
             lastReadEvent={lastReadEvent}
-            transactions={visibleTransactions}
             onStart={openScanSetup}
             onStop={stopScan}
             onCancel={askToCancel}
             onSave={() => {
               if (!scanSession || !canSaveScan(scanSession)) {
-                setAssignmentOpen(Boolean(scanSession?.tags.length));
+                setAssignmentTagId(
+                  scanSession?.tags.find((tag) => !isCartonAssigned(tag))?.tagId ?? null,
+                );
                 return;
               }
               setSaveError("");
@@ -1784,12 +1811,17 @@ function CartonCountContent() {
       </Dialog>
 
       <AssignmentDialog
-        open={assignmentOpen && scanSession?.status === "review"}
-        count={scanSession?.tags.length ?? 0}
-        initialSku={scanSession?.tags[0]?.sku ?? ""}
-        initialLine={scanSession?.tags[0]?.productionLine ?? ""}
-        onApply={applyScanAssignment}
+        key={assignmentTagId ?? "no-tag"}
+        tag={scanSession?.tags.find((tag) => tag.tagId === assignmentTagId) ?? null}
+        required={scanSession?.status === "review" && !canSaveScan(scanSession)}
+        pendingCount={scanSession?.tags.filter((tag) => !isCartonAssigned(tag)).length ?? 0}
+        scanning={scanSession?.status === "scanning"}
+        onApply={applyTagAssignment}
+        onClose={() => setAssignmentTagId(null)}
         onDiscard={askToCancel}
+        onDelete={() => {
+          if (assignmentTagId) setConfirmation({ kind: "deleteTag", tagId: assignmentTagId });
+        }}
       />
       <Dialog
         open={confirmation !== null}
@@ -1826,7 +1858,9 @@ function CartonCountContent() {
             </Button>
             <Button
               variant={
-                confirmation?.kind === "cancel" || confirmation?.kind === "logout"
+                confirmation?.kind === "deleteTag" ||
+                confirmation?.kind === "cancel" ||
+                confirmation?.kind === "logout"
                   ? "destructive"
                   : "default"
               }

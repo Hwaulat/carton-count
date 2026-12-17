@@ -26,74 +26,108 @@ async function start() {
   fireEvent.click(await screen.findByRole("option", { name: "Conveyor 1" }));
   fireEvent.click(within(setup).getByRole("button", { name: /Start scan/ }));
   await screen.findByRole("button", { name: "Load demo batch" });
+  expect(screen.queryByRole("heading", { name: "Recent scans" })).not.toBeInTheDocument();
 }
-function enterAssignment() {
+function scan(codes: string) {
+  fireEvent.change(screen.getByLabelText("Barcode input"), { target: { value: codes } });
+  fireEvent.click(screen.getByRole("button", { name: "Add barcodes" }));
+}
+function assign(sku: string, line: string, barcode: string) {
   const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
-  fireEvent.change(within(dialog).getByLabelText("No. SKU SAP"), {
-    target: { value: "WATER-600" },
-  });
-  expect(within(dialog).getByRole("button", { name: "Apply scan details" })).toBeDisabled();
+  expect(within(dialog).getByText(new RegExp(`Barcode: ${barcode}`))).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText("No. SKU SAP"), { target: { value: sku } });
   fireEvent.change(within(dialog).getByRole("combobox", { name: "Production line" }), {
-    target: { value: "2" },
+    target: { value: line },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Apply scan details" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save tag details" }));
 }
-it("requires global assignment after stopping, removes all checkboxes, and saves directly to History", async () => {
-  await start();
-  fireEvent.click(screen.getByRole("button", { name: "Load demo batch" }));
+async function saveAndRead() {
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
-  const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
-  expect(within(dialog).getByRole("button", { name: "Apply scan details" })).toBeDisabled();
-  expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
-  fireEvent.keyDown(dialog, { key: "Escape" });
-  expect(screen.getByRole("dialog", { name: "Assign SKU & production line" })).toBeInTheDocument();
-  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
-  enterAssignment();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag TAG012" }));
-  fireEvent.click(screen.getByRole("button", { name: "Delete tag" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
-  await waitFor(() => expect(readSavedTransactions(window.localStorage)[0]?.tags).toHaveLength(11));
+  await waitFor(() => expect(readSavedTransactions(window.localStorage)).toHaveLength(1));
+  expect(screen.queryByRole("heading", { name: "Recent scans" })).not.toBeInTheDocument();
+  return readSavedTransactions(window.localStorage)[0]!;
+}
+it("lets an operator assign one tag immediately, scan another, and save different SKU and line per tag", async () => {
+  await start();
+  scan("CTN1");
+  fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN1" }));
+  assign("WATER-600", "1", "CTN1");
+  expect(screen.getByRole("button", { name: /Stop scan/ })).toBeInTheDocument();
+  scan("CTN2");
+  fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN2" }));
+  assign("COFFEE-200", "2", "CTN2");
+  scan("CTN1");
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
   expect(
-    readSavedTransactions(window.localStorage)[0]?.tags.every(
-      (tag) => tag.sku === "WATER-600" && tag.productionLine === "2",
-    ),
-  ).toBe(true);
-  expect(screen.getByRole("heading", { name: "Last transaction scanned" })).toBeInTheDocument();
+    screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
+  ).not.toBeInTheDocument();
+  const transaction = await saveAndRead();
+  expect(transaction.tags).toHaveLength(2);
+  expect(transaction.tags[0]).toMatchObject({
+    tagId: "CTN1",
+    sku: "WATER-600",
+    productionLine: "1",
+  });
+  expect(transaction.tags[1]).toMatchObject({
+    tagId: "CTN2",
+    sku: "COFFEE-200",
+    productionLine: "2",
+  });
   fireEvent.click(screen.getByRole("button", { name: "History" }));
-  expect(screen.getByRole("button", { name: /^View scan from/ })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Assign SKU & line" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^View scan from/ }));
   expect(screen.getByText("Assigned transaction · read only")).toBeInTheDocument();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^Delete tag/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Assign details/ })).not.toBeInTheDocument();
 }, 20000);
-it("can discard the mandatory assignment flow without saving an incomplete transaction", async () => {
+it("collects tags first, then requires individual assignments without leaking values to the next tag", async () => {
   await start();
-  fireEvent.click(screen.getByRole("button", { name: "Load demo batch" }));
+  scan("CTN1\nCTN2\nCTN3");
+  expect(
+    screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  const dialog = screen.getByRole("dialog", { name: "Assign SKU & production line" });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "Assign SKU & production line" })).toBeInTheDocument();
+  assign("SKU-A", "1", "CTN1");
+  expect(screen.getByLabelText("No. SKU SAP")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Save tag details" })).toBeDisabled();
+  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
+  assign("SKU-B", "2", "CTN2");
+  fireEvent.click(screen.getByRole("button", { name: "Remove this tag" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Delete scanned tag?" })).getByRole("button", {
+      name: "Delete tag",
+    }),
+  );
+  const transaction = await saveAndRead();
+  expect(transaction.tags.map((tag) => tag.tagId)).toEqual(["CTN1", "CTN2"]);
+  expect(transaction.tags.map((tag) => tag.sku)).toEqual(["SKU-A", "SKU-B"]);
+}, 20000);
+it("can defer a tag during active scanning, but cannot save it unassigned after stopping", async () => {
+  await start();
+  scan("CTN1");
+  fireEvent.click(screen.getByRole("button", { name: "Assign details for CTN1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue scanning" }));
+  scan("CTN2");
+  fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  expect(screen.getByRole("dialog", { name: "Assign SKU & production line" })).toBeInTheDocument();
+  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Discard scan" }));
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Discard this scan?" })).getByRole("button", {
       name: "Discard scan",
     }),
   );
-  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
-  expect(
-    screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
-  ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Start scan/ })).toBeInTheDocument();
+  expect(readSavedTransactions(window.localStorage)).toHaveLength(0);
 }, 15000);
-it("cannot save an empty scan and does not request assignment for zero cartons", async () => {
+it("keeps save disabled for an empty scan", async () => {
   await start();
   fireEvent.click(screen.getByRole("button", { name: /Stop scan/ }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   expect(
     screen.queryByRole("dialog", { name: "Assign SKU & production line" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
 }, 15000);

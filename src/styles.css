@@ -2398,3 +2398,41 @@ body:has(.device-mockup) .app-dialog-overlay {
   overflow-wrap: anywhere;
   text-align: right;
 }
+.has-tag-assignment {
+  flex-wrap: wrap;
+}
+.tag-assignment-action {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px 34px;
+}
+.tag-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.tag-status.is-assigned {
+  color: var(--primary);
+}
+.tag-assignment-action .ui-button {
+  height: 32px;
+  border-radius: 8px;
+}
+.scan-assignment-progress {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--secondary);
+  font-size: 13px;
+  color: var(--foreground);
+}
+.remove-assignment-tag {
+  width: 100%;
+  margin-bottom: 12px;
+  color: var(--destructive);
+}
